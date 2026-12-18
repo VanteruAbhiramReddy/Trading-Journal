@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build & Packaging
+dist/
+out/
+build/
+
+# Live User Data & SQLite
+journal.db
+journal.db-wal
+journal.db-shm
+*.db
+*.db-*
+screenshots/
+backups/
+logs/
+
+# Temp & OS
+tmp/
+temp/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

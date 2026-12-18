@@ -1,0 +1,66 @@
+{
+  "name": "traderz",
+  "productName": "TraderZ",
+  "version": "1.0.0",
+  "description": "Offline-first desktop trading journal and strategy backtesting application",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "rebuild": "electron-rebuild -f -w better-sqlite3",
+    "test": "node tests/run-electron-node.js tests/run-tests.js",
+    "test:e2e": "electron --no-sandbox --disable-gpu tests/e2e-electron.js",
+    "dist:win": "electron-builder --win"
+  },
+  "keywords": [
+    "trading",
+    "journal",
+    "backtesting",
+    "electron",
+    "sqlite"
+  ],
+  "author": "TraderZ",
+  "license": "MIT",
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "better-sqlite3": "^11.8.1",
+    "chart.js": "^4.4.8"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^3.7.2",
+    "electron": "^34.3.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.traderz.journal",
+    "productName": "TraderZ",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!tests/**"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
