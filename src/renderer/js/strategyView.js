@@ -80,7 +80,7 @@ window.TraderZ = window.TraderZ || {};
               <span class="badge badge-market">${escapeHtml(strategy.marketName)}</span>
               ${
                 strategy.description
-                  ? `<p class="page-subtitle" style="margin-top:8px;">${escapeHtml(strategy.description)}</p>`
+                  ? `<p class="page-subtitle" style="margin-top:8px; white-space:pre-wrap;">${escapeHtml(strategy.description)}</p>`
                   : ''
               }
             </div>
