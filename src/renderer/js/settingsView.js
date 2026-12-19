@@ -103,9 +103,17 @@ window.TraderZ = window.TraderZ || {};
                     <td>${escapeHtml(formatDateTime(b.createdAt))}</td>
                     <td>${escapeHtml(formatBytes(b.sizeBytes))}</td>
                     <td>
-                      <button type="button" class="btn btn-secondary btn-xs restore-one-btn" data-filename="${escapeHtml(
-                        b.filename
-                      )}">Restore</button>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary btn-xs restore-one-btn" data-filename="${escapeHtml(
+                          b.filename
+                        )}">Restore</button>
+                        <button type="button" class="btn btn-secondary btn-xs rename-one-btn" data-filename="${escapeHtml(
+                          b.filename
+                        )}">Rename</button>
+                        <button type="button" class="btn btn-danger btn-xs delete-one-btn" data-filename="${escapeHtml(
+                          b.filename
+                        )}">Delete</button>
+                      </div>
                     </td>
                   </tr>`
                   )
@@ -188,6 +196,102 @@ window.TraderZ = window.TraderZ || {};
 
       container.querySelectorAll('.restore-one-btn').forEach((btn) => {
         btn.addEventListener('click', () => handleRestore(btn.dataset.filename));
+      });
+
+      container.querySelectorAll('.rename-one-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const oldFilename = btn.dataset.filename;
+          const baseName = oldFilename.replace(/\.db$/i, '');
+
+          const body = document.createElement('div');
+          body.innerHTML = `
+            <div id="renameErrBox" class="form-error-inline" style="display:none;"></div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" for="renameBackupInput">New Backup Name</label>
+              <input id="renameBackupInput" type="text" class="form-input" value="${escapeHtml(baseName)}" />
+            </div>
+          `;
+
+          const footer = document.createElement('div');
+          footer.style.display = 'flex';
+          footer.style.gap = '8px';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn btn-secondary';
+          cancelBtn.textContent = 'Cancel';
+
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'btn btn-primary';
+          saveBtn.textContent = 'Rename';
+
+          footer.appendChild(cancelBtn);
+          footer.appendChild(saveBtn);
+
+          const m = modal.open({
+            title: 'Rename Backup',
+            bodyEl: body,
+            footerEl: footer,
+            size: 'sm'
+          });
+
+          const inp = body.querySelector('#renameBackupInput');
+          const errBox = body.querySelector('#renameErrBox');
+          setTimeout(() => {
+            inp.focus();
+            inp.select();
+          }, 20);
+
+          const submit = async () => {
+            const newName = inp.value.trim();
+            if (!newName) {
+              errBox.textContent = 'Backup name cannot be empty.';
+              errBox.style.display = 'block';
+              return;
+            }
+            saveBtn.disabled = true;
+            try {
+              const res = await window.api.system.renameBackup(oldFilename, newName);
+              toast.show(`Backup renamed to ${res.filename}.`, 'success');
+              m.close();
+              loadAndRender();
+            } catch (err) {
+              errBox.textContent = err.message || 'Failed to rename backup.';
+              errBox.style.display = 'block';
+              saveBtn.disabled = false;
+            }
+          };
+
+          cancelBtn.addEventListener('click', () => m.close());
+          saveBtn.addEventListener('click', submit);
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submit();
+            }
+          });
+        });
+      });
+
+      container.querySelectorAll('.delete-one-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const filename = btn.dataset.filename;
+          const ok = await modal.confirm({
+            title: 'Delete Backup',
+            message: `Permanently delete backup "${filename}"?`,
+            confirmText: 'Delete',
+            danger: true
+          });
+          if (!ok) return;
+          try {
+            await window.api.system.deleteBackup(filename);
+            toast.show(`Backup "${filename}" deleted.`, 'success');
+            loadAndRender();
+          } catch (err) {
+            toast.show(err.message || 'Failed to delete backup.', 'error');
+          }
+        });
       });
     }
 

@@ -1,23 +1,35 @@
 window.TraderZ = window.TraderZ || {};
 
 (function () {
-  function renderAuthView(container, onAuthenticated) {
+  async function renderAuthView(container, onAuthenticated) {
     // Enforce clean Light Mode on Login & Registration screens
     document.documentElement.setAttribute('data-theme', 'light');
 
     let mode = 'login'; // 'login' | 'register'
     let errorMessage = '';
     let isSubmitting = false;
+    let localUsers = [];
+
+    try {
+      localUsers = await window.api.auth.listLocalUsers();
+    } catch {
+      localUsers = [];
+    }
 
     function render() {
       const { escapeHtml } = window.TraderZ.utils;
       const isRegister = mode === 'register';
+      const hasUsers = localUsers.length > 0;
 
       container.innerHTML = `
         <div class="auth-shell">
           <div class="auth-card">
             <div class="auth-brand">
-              <div class="auth-brand-badge">TZ</div>
+              <img
+                src="../assets/icon.png"
+                alt="TraderZ Logo"
+                style="width:56px; height:56px; border-radius:12px; object-fit:cover; margin-bottom:10px; box-shadow:0 2px 8px rgba(15,23,42,0.12);"
+              />
               <h1>TraderZ</h1>
               <p>Offline-First Trading Journal &amp; Strategy Backtester</p>
             </div>
@@ -42,18 +54,42 @@ window.TraderZ = window.TraderZ || {};
             ${errorMessage ? `<div class="auth-error" role="alert">${escapeHtml(errorMessage)}</div>` : ''}
 
             <form id="authForm" novalidate>
-              <div class="form-group">
-                <label class="form-label" for="authUsername">Username</label>
-                <input
-                  id="authUsername"
-                  name="username"
-                  type="text"
-                  class="form-input"
-                  autocomplete="username"
-                  placeholder="Enter your username"
-                  required
-                />
-              </div>
+              ${
+                !isRegister
+                  ? `
+                <div class="form-group">
+                  <label class="form-label" for="authUsername">Select Local Account</label>
+                  ${
+                    hasUsers
+                      ? `<select id="authUsername" name="username" class="form-select" required>
+                          ${localUsers
+                            .map(
+                              (u) =>
+                                `<option value="${escapeHtml(u.username)}">${escapeHtml(
+                                  u.username
+                                )}</option>`
+                            )
+                            .join('')}
+                        </select>`
+                      : `<div class="auth-error" style="background:#f1f5f9; border-color:#cbd5e1; color:#475569; margin-bottom:0;">
+                          No local accounts found on this device. Switch to <strong>Create Account</strong> to get started.
+                        </div>`
+                  }
+                </div>`
+                  : `
+                <div class="form-group">
+                  <label class="form-label" for="authUsername">Username</label>
+                  <input
+                    id="authUsername"
+                    name="username"
+                    type="text"
+                    class="form-input"
+                    autocomplete="username"
+                    placeholder="Choose a username"
+                    required
+                  />
+                </div>`
+              }
 
               <div class="form-group">
                 <label class="form-label" for="authPassword">Password</label>
@@ -64,6 +100,7 @@ window.TraderZ = window.TraderZ || {};
                   class="form-input"
                   autocomplete="${isRegister ? 'new-password' : 'current-password'}"
                   placeholder="Enter your password"
+                  ${!isRegister && !hasUsers ? 'disabled' : ''}
                   required
                 />
               </div>
@@ -91,7 +128,7 @@ window.TraderZ = window.TraderZ || {};
                 id="authSubmitBtn"
                 class="btn btn-primary"
                 style="width: 100%; margin-top: 6px; padding: 10px 14px;"
-                ${isSubmitting ? 'disabled' : ''}
+                ${isSubmitting || (!isRegister && !hasUsers) ? 'disabled' : ''}
               >
                 ${isRegister ? 'Create Account' : 'Sign In'}
               </button>
@@ -121,18 +158,23 @@ window.TraderZ = window.TraderZ || {};
       const passwordInput = document.getElementById('authPassword');
       const confirmInput = document.getElementById('authConfirmPassword');
 
-      usernameInput.focus();
+      if (isRegister && usernameInput) {
+        usernameInput.focus();
+      } else if (!isRegister && hasUsers && passwordInput) {
+        passwordInput.focus();
+      }
 
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (isSubmitting) return;
+        if (!isRegister && !hasUsers) return;
 
-        const username = usernameInput.value.trim();
-        const password = passwordInput.value;
+        const username = usernameInput ? usernameInput.value.trim() : '';
+        const password = passwordInput ? passwordInput.value : '';
         const confirmPassword = confirmInput ? confirmInput.value : '';
 
         if (!username) {
-          errorMessage = 'Username cannot be empty.';
+          errorMessage = isRegister ? 'Username cannot be empty.' : 'Please select an account.';
           render();
           return;
         }

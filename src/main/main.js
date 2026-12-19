@@ -76,6 +76,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'TraderZ — Trading Journal & Backtesting',
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     backgroundColor: '#f8fafc',
     autoHideMenuBar: true,
     webPreferences: {

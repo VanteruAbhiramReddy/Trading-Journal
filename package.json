@@ -28,7 +28,8 @@
   "devDependencies": {
     "@electron/rebuild": "^3.7.2",
     "electron": "^34.3.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "rcedit": "^5.0.2"
   },
   "build": {
     "appId": "com.traderz.journal",
@@ -46,6 +47,7 @@
       "!tests/**"
     ],
     "win": {
+      "icon": "src/assets/icon.ico",
       "signAndEditExecutable": false,
       "target": [
         {
@@ -60,7 +62,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "src/assets/icon.ico",
+      "uninstallerIcon": "src/assets/icon.ico"
     }
   }
 }

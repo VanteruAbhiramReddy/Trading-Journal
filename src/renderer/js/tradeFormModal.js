@@ -441,24 +441,37 @@ window.TraderZ = window.TraderZ || {};
         });
       }
 
+      function syncRrLockStates() {
+        let maxWinMult = 0;
+        for (const rr of selectedStrategy.rrTargets) {
+          if (state.rrMap.get(rr.id) === 'Win' && rr.rewardMultiplier > maxWinMult) {
+            maxWinMult = rr.rewardMultiplier;
+          }
+        }
+        for (const rr of selectedStrategy.rrTargets) {
+          const sel = body.querySelector(`#rrSelect_${rr.id}`);
+          const locked = maxWinMult > 0 && rr.rewardMultiplier < maxWinMult;
+          if (locked) {
+            state.rrMap.set(rr.id, 'Win');
+            if (sel) {
+              sel.value = 'Win';
+              sel.disabled = true;
+              sel.title = `Locked to Win because 1:${maxWinMult} is Win`;
+            }
+          } else if (sel) {
+            sel.disabled = false;
+            sel.title = '';
+          }
+        }
+      }
+
+      syncRrLockStates();
+
       body.querySelectorAll('.rr-result-select').forEach((sel) => {
         sel.addEventListener('change', () => {
           const changedId = Number(sel.dataset.rrId);
-          const nextVal = sel.value;
-          state.rrMap.set(changedId, nextVal);
-
-          if (nextVal === 'Win') {
-            const changedTarget = selectedStrategy.rrTargets.find((r) => r.id === changedId);
-            if (changedTarget) {
-              for (const rr of selectedStrategy.rrTargets) {
-                if (rr.rewardMultiplier < changedTarget.rewardMultiplier) {
-                  state.rrMap.set(rr.id, 'Win');
-                  const targetSel = body.querySelector(`#rrSelect_${rr.id}`);
-                  if (targetSel) targetSel.value = 'Win';
-                }
-              }
-            }
-          }
+          state.rrMap.set(changedId, sel.value);
+          syncRrLockStates();
         });
       });
 

@@ -75,7 +75,7 @@ function listBackups() {
 
   const files = fs
     .readdirSync(dir)
-    .filter((name) => name.endsWith('.db') && name.startsWith('journal_backup_'))
+    .filter((name) => name.endsWith('.db') && !name.endsWith('.tmp'))
     .map((name) => {
       const fullPath = path.join(dir, name);
       const stat = fs.statSync(fullPath);
@@ -250,6 +250,61 @@ function restoreFromBackup(targetFilename = null) {
   }
 }
 
+function resolveBackupPath(filename) {
+  const dir = path.resolve(getBackupsDir());
+  const safeName = path.basename(String(filename || ''));
+  if (!safeName || !safeName.endsWith('.db') || safeName.includes('..')) {
+    throw new Error('Invalid backup filename.');
+  }
+  const fullPath = path.resolve(dir, safeName);
+  if (!fullPath.startsWith(dir + path.sep)) {
+    throw new Error('Backup path escapes backup directory.');
+  }
+  return { safeName, fullPath, dir };
+}
+
+function renameBackup(oldFilename, rawNewName) {
+  const { safeName: oldName, fullPath: oldPath, dir } = resolveBackupPath(oldFilename);
+  if (!fs.existsSync(oldPath)) {
+    throw new Error('Backup file not found.');
+  }
+
+  let cleaned = typeof rawNewName === 'string' ? rawNewName.trim() : '';
+  cleaned = cleaned.replace(/\.db$/i, '').replace(/[^a-zA-Z0-9._ -]/g, '_').trim();
+  if (!cleaned) {
+    throw new Error('Backup name cannot be empty.');
+  }
+  if (cleaned.length > 80) {
+    throw new Error('Backup name must be 80 characters or fewer.');
+  }
+
+  const newFilename = `${cleaned}.db`;
+  if (newFilename === oldName) {
+    return { filename: newFilename };
+  }
+  const newPath = path.resolve(dir, newFilename);
+  if (!newPath.startsWith(dir + path.sep)) {
+    throw new Error('Invalid target backup name.');
+  }
+  if (fs.existsSync(newPath)) {
+    throw new Error(`A backup named "${newFilename}" already exists.`);
+  }
+
+  fs.renameSync(oldPath, newPath);
+  logger.info('Renamed backup file', { from: oldName, to: newFilename });
+  return { filename: newFilename };
+}
+
+function deleteBackup(filename) {
+  const { safeName, fullPath } = resolveBackupPath(filename);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error('Backup file not found.');
+  }
+  fs.unlinkSync(fullPath);
+  logger.info('Deleted backup file', { filename: safeName });
+  return { deletedFilename: safeName };
+}
+
 module.exports = {
   initBackupSystem,
   getBackupsDir,
@@ -259,5 +314,7 @@ module.exports = {
   verifyBackupFile,
   createBackup,
   findLatestValidBackup,
-  restoreFromBackup
+  restoreFromBackup,
+  renameBackup,
+  deleteBackup
 };

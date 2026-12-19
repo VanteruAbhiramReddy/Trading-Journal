@@ -42,6 +42,8 @@ function assertObject(val, label = 'Request payload') {
 
 function registerIpcHandlers(getMainWindow, pathsConfig) {
   // Authentication
+  wrapHandler('auth:listLocalUsers', () => auth.listLocalUsers());
+
   wrapHandler('auth:getCurrentUser', () => auth.getCurrentUser());
 
   wrapHandler('auth:register', (_event, payload) => {
@@ -310,6 +312,17 @@ function registerIpcHandlers(getMainWindow, pathsConfig) {
   wrapHandler('system:restoreBackup', (_event, filename) => {
     auth.requireAuthUserId();
     return backup.restoreFromBackup(filename || null);
+  });
+
+  wrapHandler('system:renameBackup', (_event, payload) => {
+    auth.requireAuthUserId();
+    const body = assertObject(payload, 'Rename backup payload');
+    return backup.renameBackup(body.filename, body.newName);
+  });
+
+  wrapHandler('system:deleteBackup', (_event, filename) => {
+    auth.requireAuthUserId();
+    return backup.deleteBackup(filename);
   });
 
   wrapHandler('system:setBackupRetention', (_event, count) => {

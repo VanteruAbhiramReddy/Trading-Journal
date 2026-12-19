@@ -31,6 +31,14 @@ function sanitizeUser(row) {
   };
 }
 
+function listLocalUsers() {
+  const db = getDb();
+  return db
+    .prepare('SELECT id, username FROM users ORDER BY LOWER(username) ASC')
+    .all()
+    .map((r) => ({ id: r.id, username: r.username }));
+}
+
 function registerUser({ username, password, confirmPassword }) {
   const rawUsername = typeof username === 'string' ? username.trim() : '';
   const rawPassword = typeof password === 'string' ? password : '';
@@ -156,6 +164,7 @@ function updateUserTheme(theme) {
 module.exports = {
   hashPassword,
   verifyPassword,
+  listLocalUsers,
   registerUser,
   loginUser,
   logoutUser,

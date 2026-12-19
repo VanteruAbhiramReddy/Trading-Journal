@@ -13,6 +13,7 @@ async function invoke(channel, ...args) {
 
 contextBridge.exposeInMainWorld('api', {
   auth: {
+    listLocalUsers: () => invoke('auth:listLocalUsers'),
     getCurrentUser: () => invoke('auth:getCurrentUser'),
     register: (payload) => invoke('auth:register', payload),
     login: (payload) => invoke('auth:login', payload),
@@ -62,6 +63,8 @@ contextBridge.exposeInMainWorld('api', {
     getInfo: () => invoke('system:getInfo'),
     createBackup: () => invoke('system:createBackup'),
     restoreBackup: (filename) => invoke('system:restoreBackup', filename),
+    renameBackup: (filename, newName) => invoke('system:renameBackup', { filename, newName }),
+    deleteBackup: (filename) => invoke('system:deleteBackup', filename),
     setBackupRetention: (count) => invoke('system:setBackupRetention', count),
     checkIntegrity: () => invoke('system:checkIntegrity')
   }

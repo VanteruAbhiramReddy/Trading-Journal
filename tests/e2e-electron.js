@@ -50,13 +50,13 @@ app.whenReady().then(async () => {
     await waitForSelector(wc, '#authForm');
     const loginCheck = await wc.executeJavaScript(`({
       theme: document.documentElement.getAttribute('data-theme'),
-      hasUsername: Boolean(document.querySelector('#authUsername')),
+      hasAuthForm: Boolean(document.querySelector('#authForm')),
       hasPassword: Boolean(document.querySelector('#authPassword')),
       hasChartJs: typeof window.Chart === 'function',
       hasApi: Boolean(window.api && window.api.auth && window.api.strategies && window.api.trades)
     })`);
     assert.strictEqual(loginCheck.theme, 'light', 'Login screen must default to Light Mode');
-    assert.strictEqual(loginCheck.hasUsername, true);
+    assert.strictEqual(loginCheck.hasAuthForm, true);
     assert.strictEqual(loginCheck.hasPassword, true);
     assert.strictEqual(loginCheck.hasChartJs, true, 'Local Chart.js must be loaded offline');
     assert.strictEqual(loginCheck.hasApi, true, 'Secure preload API must be exposed');

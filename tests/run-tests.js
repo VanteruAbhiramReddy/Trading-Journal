@@ -535,10 +535,16 @@ async function runTests() {
       assert.strictEqual(userBNotes.length, 1);
       assert.ok(userBNotes[0].imagePath && userBNotes[0].imageExists);
 
-      // Import again into User A -> collision renaming "(Imported)" + fresh IDs
+      // Import again into User A -> collision renaming "(Imported)" + fresh IDs + remapped screenshot
       const impA = await importService.importFromFile(userA.id, zipPath);
       assert.strictEqual(impA.renamedStrategies.length, 2);
       assert.ok(impA.renamedStrategies.some((r) => r.importedAs === 'Breakout Strategy (Imported)'));
+
+      const userATrades = tradeService.listTrades(userA.id, { sortOrder: 'asc' });
+      const reimportedT1 = userATrades.find((t) => t.tradeCode === 'T-0006');
+      assert.ok(reimportedT1, 'Re-imported trade should receive new Trade ID T-0006');
+      assert.strictEqual(reimportedT1.screenshotPath, `u${userA.id}/T-0006.jpg`);
+      assert.strictEqual(reimportedT1.screenshotExists, true);
 
       // Malformed ZIP / path traversal rejection
       const badZipPath = path.join(tempRoot, 'malicious.zip');
@@ -562,6 +568,16 @@ async function runTests() {
       assert.strictEqual(notesService.listNotes(userA.id, 'Post-Backup').length, 0);
       assert.strictEqual(checkIntegrity(getDb()).ok, true);
       assert.ok(extraNote.id > 0);
+
+      // Rename & Delete backup
+      const renamed = backup.renameBackup(created.filename, 'Clean_Named_Backup');
+      assert.strictEqual(renamed.filename, 'Clean_Named_Backup.db');
+      assert.ok(backup.listBackups().some((b) => b.filename === 'Clean_Named_Backup.db'));
+      backup.deleteBackup('Clean_Named_Backup.db');
+      assert.strictEqual(
+        backup.listBackups().some((b) => b.filename === 'Clean_Named_Backup.db'),
+        false
+      );
     });
 
     console.log(`\nALL ${passed} ACCEPTANCE TEST SUITES PASSED.`);

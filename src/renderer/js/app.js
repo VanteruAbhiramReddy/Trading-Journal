@@ -45,7 +45,7 @@
         <header class="app-header">
           <div class="header-left">
             <button type="button" id="brandHomeBtn" class="brand-btn" title="Back to Dashboard">
-              <span class="brand-icon">TZ</span>
+              <img src="../assets/icon.png" alt="TraderZ" class="brand-icon" style="object-fit:cover; background:transparent;" />
               <span class="brand-title">TraderZ</span>
             </button>
             <nav class="main-nav" aria-label="Main Navigation">
