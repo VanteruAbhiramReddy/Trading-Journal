@@ -398,18 +398,32 @@ async function importFromFile(userId, sourceFilePath, options = {}) {
           chartVis = t.chartVisibility === 'seen' ? 'seen' : 'unseen';
         }
 
-        let newScreenshotPath = null;
-        if (t.screenshotArchivePath) {
-          const normPath = String(t.screenshotArchivePath).replace(/\\/g, '/');
+        const archTradeImgs = Array.isArray(t.screenshotArchivePaths) && t.screenshotArchivePaths.length > 0
+          ? t.screenshotArchivePaths
+          : t.screenshotArchivePath
+            ? [t.screenshotArchivePath]
+            : [];
+
+        const savedTradeImgs = [];
+        for (let idx = 0; idx < archTradeImgs.length; idx += 1) {
+          const normPath = String(archTradeImgs[idx]).replace(/\\/g, '/');
           const entry = screenshotBuffers.get(normPath);
           if (entry) {
-            newScreenshotPath = saveTradeScreenshot(userId, newTradeCode, {
-              base64: entry.buffer.toString('base64'),
-              originalName: entry.originalName
-            });
-            createdScreenshots.push(newScreenshotPath);
+            const suffix = archTradeImgs.length === 1 && idx === 0 ? '' : `${idx + 1}_${Date.now()}`;
+            const rel = saveTradeScreenshot(
+              userId,
+              newTradeCode,
+              {
+                base64: entry.buffer.toString('base64'),
+                originalName: entry.originalName
+              },
+              suffix
+            );
+            createdScreenshots.push(rel);
+            savedTradeImgs.push(rel);
           }
         }
+        const newScreenshotPath = savedTradeImgs[0] || null;
 
         const tradeInfo = db
           .prepare(
@@ -438,6 +452,15 @@ async function importFromFile(userId, sourceFilePath, options = {}) {
           );
         const newTradeId = Number(tradeInfo.lastInsertRowid);
         summary.importedTrades += 1;
+
+        if (savedTradeImgs.length > 0) {
+          const insTradeImg = db.prepare(
+            'INSERT INTO trade_images (trade_id, image_path, display_order, created_at) VALUES (?, ?, ?, ?)'
+          );
+          for (let idx = 0; idx < savedTradeImgs.length; idx += 1) {
+            insTradeImg.run(newTradeId, savedTradeImgs[idx], idx, now);
+          }
+        }
 
         if (Array.isArray(t.rrResults)) {
           const insRr = db.prepare(
@@ -495,19 +518,43 @@ async function importFromFile(userId, sourceFilePath, options = {}) {
         );
         const newNoteId = Number(noteInfo.lastInsertRowid);
 
-        if (n.imageArchivePath) {
-          const normPath = String(n.imageArchivePath).replace(/\\/g, '/');
+        const archNoteImgs =
+          Array.isArray(n.imageArchivePaths) && n.imageArchivePaths.length > 0
+            ? n.imageArchivePaths
+            : n.imageArchivePath
+              ? [n.imageArchivePath]
+              : [];
+
+        const savedNoteImgs = [];
+        for (let idx = 0; idx < archNoteImgs.length; idx += 1) {
+          const normPath = String(archNoteImgs[idx]).replace(/\\/g, '/');
           if (!isSafeArchiveEntryPath(normPath) || !normPath.startsWith('screenshots/')) {
             throw new Error(`Note "${title}" references an unsafe image path.`);
           }
           const entry = screenshotBuffers.get(normPath);
           if (entry) {
-            const newNoteImgPath = saveNoteImage(userId, newNoteId, {
-              base64: entry.buffer.toString('base64'),
-              originalName: entry.originalName
-            });
-            createdScreenshots.push(newNoteImgPath);
-            updNoteImg.run(newNoteImgPath, newNoteId);
+            const suffix = archNoteImgs.length === 1 && idx === 0 ? '' : `${idx + 1}_${Date.now()}`;
+            const rel = saveNoteImage(
+              userId,
+              newNoteId,
+              {
+                base64: entry.buffer.toString('base64'),
+                originalName: entry.originalName
+              },
+              suffix
+            );
+            createdScreenshots.push(rel);
+            savedNoteImgs.push(rel);
+          }
+        }
+
+        if (savedNoteImgs.length > 0) {
+          updNoteImg.run(savedNoteImgs[0], newNoteId);
+          const insNoteImg = db.prepare(
+            'INSERT INTO note_images (note_id, image_path, display_order, created_at) VALUES (?, ?, ?, ?)'
+          );
+          for (let idx = 0; idx < savedNoteImgs.length; idx += 1) {
+            insNoteImg.run(newNoteId, savedNoteImgs[idx], idx, now);
           }
         }
         summary.importedNotes += 1;

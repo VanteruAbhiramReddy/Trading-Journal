@@ -93,8 +93,9 @@ app.whenReady().then(async () => {
     await wc.executeJavaScript(`
       document.querySelector('#stratNameInput').value = 'E2E Breakout';
       document.querySelector('#stratNameInput').dispatchEvent(new Event('input'));
-      document.querySelector('#stratMarketSelect').value = '2';
-      document.querySelector('#stratMarketSelect').dispatchEvent(new Event('change'));
+      const mCb = document.querySelector('.strat-market-cb[value="2"]');
+      mCb.checked = true;
+      mCb.dispatchEvent(new Event('change'));
       document.querySelector('#addAssetBtn').click();
     `);
     await waitForSelector(wc, '#subSimpleInput');

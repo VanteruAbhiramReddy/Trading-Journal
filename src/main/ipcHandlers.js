@@ -9,6 +9,8 @@ const strategyService = require('./services/strategyService');
 const tradeService = require('./services/tradeService');
 const analyticsService = require('./services/analyticsService');
 const notesService = require('./services/notesService');
+const sessionService = require('./services/sessionService');
+const calc = require('../shared/analyticsCalc');
 const exportService = require('./services/exportService');
 const importService = require('./services/importService');
 const {
@@ -72,6 +74,11 @@ function registerIpcHandlers(getMainWindow, pathsConfig) {
   });
 
   // Markets, Assets, Timeframes, Strategies
+  wrapHandler('markets:list', () => {
+    auth.requireAuthUserId();
+    return strategyService.getMarkets();
+  });
+
   wrapHandler('strategy:getMarkets', () => {
     auth.requireAuthUserId();
     return strategyService.getMarkets();
@@ -136,6 +143,12 @@ function registerIpcHandlers(getMainWindow, pathsConfig) {
     return tradeService.listTrades(userId, filters || {});
   });
 
+  wrapHandler('trade:stats', (_event, filters) => {
+    const userId = auth.requireAuthUserId();
+    const trades = tradeService.listTrades(userId, filters || {});
+    return calc.computeCurrencyAndSessionStats(trades, null);
+  });
+
   wrapHandler('trade:get', (_event, tradeId) => {
     const userId = auth.requireAuthUserId();
     return tradeService.getTradeById(userId, tradeId);
@@ -158,42 +171,50 @@ function registerIpcHandlers(getMainWindow, pathsConfig) {
     return tradeService.deleteTrade(userId, tradeId);
   });
 
-  async function pickValidatedImage(title) {
+  async function pickValidatedImages(title) {
     auth.requireAuthUserId();
     const win = getMainWindow();
     const result = await dialog.showOpenDialog(win, {
       title,
-      properties: ['openFile'],
+      properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
     });
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
-      return null;
+      return [];
     }
 
-    const filePath = result.filePaths[0];
-    const ext = path.extname(filePath).toLowerCase();
-    if (!ALLOWED_EXTS.has(ext)) {
-      throw new Error('Unsupported image format. Allowed: PNG, JPG, JPEG, WebP.');
-    }
-    const stat = fs.statSync(filePath);
-    if (stat.size > MAX_SCREENSHOT_BYTES) {
-      throw new Error('Image file exceeds the 15 MB size limit.');
-    }
+    const items = [];
+    for (const filePath of result.filePaths) {
+      const ext = path.extname(filePath).toLowerCase();
+      if (!ALLOWED_EXTS.has(ext)) {
+        throw new Error(`Unsupported image format on "${path.basename(filePath)}". Allowed: PNG, JPG, JPEG, WebP.`);
+      }
+      const stat = fs.statSync(filePath);
+      if (stat.size > MAX_SCREENSHOT_BYTES) {
+        throw new Error(`"${path.basename(filePath)}" exceeds the 15 MB size limit.`);
+      }
 
-    const { buffer } = parseScreenshotInput({ sourceFilePath: filePath });
-    const mime =
-      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    const base64 = buffer.toString('base64');
+      const { buffer } = parseScreenshotInput({ sourceFilePath: filePath });
+      const mime =
+        ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      const base64 = buffer.toString('base64');
 
-    return {
-      originalName: path.basename(filePath),
-      mimeType: mime,
-      base64,
-      dataUrl: `data:${mime};base64,${base64}`
-    };
+      items.push({
+        originalName: path.basename(filePath),
+        mimeType: mime,
+        base64,
+        dataUrl: `data:${mime};base64,${base64}`
+      });
+    }
+    return items;
   }
 
-  wrapHandler('trade:pickScreenshotFile', () => pickValidatedImage('Select Trade Screenshot'));
+  wrapHandler('trade:pickScreenshotFile', async () => {
+    const list = await pickValidatedImages('Select Trade Screenshot(s)');
+    return list[0] || null;
+  });
+
+  wrapHandler('trade:pickScreenshotFiles', () => pickValidatedImages('Select Trade Screenshot(s)'));
 
   // Analytics
   wrapHandler('analytics:getStrategyAnalytics', (_event, payload) => {
@@ -202,10 +223,49 @@ function registerIpcHandlers(getMainWindow, pathsConfig) {
     return analyticsService.getStrategyAnalytics(userId, body);
   });
 
-  // Notes
-  wrapHandler('notes:list', (_event, search) => {
+  // Global Market-Linked Sessions
+  wrapHandler('sessions:list', (_event, marketId) => {
+    auth.requireAuthUserId();
+    return sessionService.listSessions(marketId);
+  });
+
+  wrapHandler('sessions:create', (_event, payload) => {
+    auth.requireAuthUserId();
+    const body = assertObject(payload, 'Session payload');
+    return sessionService.createSession(body);
+  });
+
+  wrapHandler('sessions:update', (_event, payload) => {
+    auth.requireAuthUserId();
+    const body = assertObject(payload, 'Session update payload');
+    return sessionService.updateSession(body.sessionId, body.data);
+  });
+
+  wrapHandler('sessions:delete', (_event, sessionId) => {
+    auth.requireAuthUserId();
+    return sessionService.deleteSession(sessionId);
+  });
+
+  // Notes & Collections
+  wrapHandler('notes:listCollections', () => {
     const userId = auth.requireAuthUserId();
-    return notesService.listNotes(userId, search || '');
+    return notesService.listCollections(userId);
+  });
+
+  wrapHandler('notes:createCollection', (_event, payload) => {
+    const userId = auth.requireAuthUserId();
+    const body = assertObject(payload, 'Collection payload');
+    return notesService.createCollection(userId, body.name);
+  });
+
+  wrapHandler('notes:deleteCollection', (_event, collectionId) => {
+    const userId = auth.requireAuthUserId();
+    return notesService.deleteCollection(userId, collectionId);
+  });
+
+  wrapHandler('notes:list', (_event, searchOrOpts) => {
+    const userId = auth.requireAuthUserId();
+    return notesService.listNotes(userId, searchOrOpts || '');
   });
 
   wrapHandler('notes:get', (_event, noteId) => {
@@ -230,7 +290,12 @@ function registerIpcHandlers(getMainWindow, pathsConfig) {
     return notesService.deleteNote(userId, noteId);
   });
 
-  wrapHandler('notes:pickImageFile', () => pickValidatedImage('Select Note Image'));
+  wrapHandler('notes:pickImageFile', async () => {
+    const list = await pickValidatedImages('Select Note Image(s)');
+    return list[0] || null;
+  });
+
+  wrapHandler('notes:pickImageFiles', () => pickValidatedImages('Select Note Image(s)'));
 
   // Export & Import
   wrapHandler('data:exportZip', async () => {

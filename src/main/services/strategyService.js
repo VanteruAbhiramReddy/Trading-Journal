@@ -155,14 +155,29 @@ function hydrateStrategy(db, row) {
     )
     .get(row.id);
 
+  const markets = db
+    .prepare(
+      `SELECT m.id, m.code, m.name
+       FROM strategy_markets sm
+       JOIN markets m ON m.id = sm.market_id
+       WHERE sm.strategy_id = ?
+       ORDER BY m.display_order ASC`
+    )
+    .all(row.id);
+
+  if (markets.length === 0 && row.market_id) {
+    markets.push({ id: row.market_id, code: row.market_code, name: row.market_name });
+  }
+
   return {
     id: row.id,
     userId: row.user_id,
     name: row.name,
     description: row.description || '',
-    marketId: row.market_id,
-    marketCode: row.market_code,
-    marketName: row.market_name,
+    marketId: markets[0]?.id || row.market_id,
+    marketCode: markets[0]?.code || row.market_code,
+    marketName: markets.map((m) => m.name).join(', ') || row.market_name,
+    markets,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     assets,
@@ -221,11 +236,25 @@ function validateStrategyPayload(db, payload) {
 
   const description = typeof payload.description === 'string' ? payload.description.trim() : '';
 
-  const marketId = Number(payload.marketId);
-  const market = db.prepare('SELECT id FROM markets WHERE id = ?').get(marketId);
-  if (!market) {
-    throw new Error('A valid market category must be selected.');
+  const rawMarketIds =
+    Array.isArray(payload.marketIds) && payload.marketIds.length > 0
+      ? payload.marketIds
+      : payload.marketId
+        ? [payload.marketId]
+        : [];
+  const marketIds = [
+    ...new Set(rawMarketIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+  ];
+  if (marketIds.length === 0) {
+    throw new Error('Select at least one market category.');
   }
+  const existingMarketCount = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM markets WHERE id IN (${marketIds.map(() => '?').join(',')})`)
+    .get(...marketIds).cnt;
+  if (existingMarketCount !== marketIds.length) {
+    throw new Error('One or more selected markets do not exist.');
+  }
+  const marketId = marketIds[0];
 
   const assetIds = Array.isArray(payload.assetIds)
     ? [...new Set(payload.assetIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))]
@@ -298,6 +327,7 @@ function validateStrategyPayload(db, payload) {
     name,
     description,
     marketId,
+    marketIds,
     assetIds,
     timeframeIds,
     rrTargets,
@@ -318,6 +348,11 @@ function createStrategy(userId, payload) {
       )
       .run(userId, valid.name, valid.description, valid.marketId, now, now);
     const strategyId = Number(info.lastInsertRowid);
+
+    const insMarket = db.prepare('INSERT INTO strategy_markets (strategy_id, market_id) VALUES (?, ?)');
+    for (const mId of valid.marketIds) {
+      insMarket.run(strategyId, mId);
+    }
 
     const insAsset = db.prepare('INSERT INTO strategy_assets (strategy_id, asset_id) VALUES (?, ?)');
     for (const assetId of valid.assetIds) {
@@ -372,7 +407,13 @@ function updateStrategy(userId, strategyId, payload) {
        WHERE id = ? AND user_id = ?`
     ).run(valid.name, valid.description, valid.marketId, now, sid, userId);
 
-    // Bridge tables: assets and timeframes
+    // Bridge tables: markets, assets and timeframes
+    db.prepare('DELETE FROM strategy_markets WHERE strategy_id = ?').run(sid);
+    const insMarket = db.prepare('INSERT INTO strategy_markets (strategy_id, market_id) VALUES (?, ?)');
+    for (const mId of valid.marketIds) {
+      insMarket.run(sid, mId);
+    }
+
     db.prepare('DELETE FROM strategy_assets WHERE strategy_id = ?').run(sid);
     const insAsset = db.prepare('INSERT INTO strategy_assets (strategy_id, asset_id) VALUES (?, ?)');
     for (const assetId of valid.assetIds) {

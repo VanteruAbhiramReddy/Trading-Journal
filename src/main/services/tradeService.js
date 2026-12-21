@@ -131,6 +131,7 @@ function hydrateTrades(db, tradeRows) {
   const rrRows = db
     .prepare(
       `SELECT tr.trade_id AS tradeId, tr.strategy_rr_id AS strategyRrId, tr.result,
+              tr.risk_amount AS riskAmount, tr.pnl_amount AS pnlAmount,
               sr.reward_multiplier AS rewardMultiplier, sr.is_active AS isActive
        FROM trade_rr_results tr
        JOIN strategy_rr sr ON sr.id = tr.strategy_rr_id
@@ -158,6 +159,8 @@ function hydrateTrades(db, tradeRows) {
       rewardMultiplier: r.rewardMultiplier,
       label: `1:${r.rewardMultiplier}`,
       result: r.result,
+      riskAmount: r.riskAmount !== undefined && r.riskAmount !== null ? r.riskAmount : null,
+      pnlAmount: r.pnlAmount !== undefined && r.pnlAmount !== null ? r.pnlAmount : null,
       isActive: Boolean(r.isActive)
     });
   }
@@ -173,42 +176,78 @@ function hydrateTrades(db, tradeRows) {
     });
   }
 
-  return tradeRows.map((row) => ({
-    id: row.id,
-    userId: row.user_id,
-    strategyId: row.strategy_id,
-    strategyName: row.strategy_name,
-    tradeCode: row.trade_code,
-    tradeDate: row.trade_date,
-    tradeTime: row.trade_time,
-    tradeTimeDisplay: formatTime12h(row.trade_time),
-    tradeDay: row.trade_day,
-    assetId: row.asset_id,
-    assetName: row.asset_name,
-    timeframeId: row.timeframe_id,
-    timeframeName: row.timeframe_name,
-    direction: row.direction,
-    phase: row.phase,
-    chartVisibility: row.chart_visibility,
-    screenshotPath: row.screenshot_path,
-    screenshotExists: row.screenshot_path ? screenshotExists(row.screenshot_path) : false,
-    personalNotes: row.personal_notes || '',
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    rrResults: rrByTrade.get(row.id) || [],
-    ruleResults: rulesByTrade.get(row.id) || []
-  }));
+  const imgRows = db
+    .prepare(
+      `SELECT id, trade_id AS tradeId, image_path AS imagePath, display_order AS displayOrder
+       FROM trade_images
+       WHERE trade_id IN (${placeholders})
+       ORDER BY display_order ASC, id ASC`
+    )
+    .all(...tradeIds);
+
+  const imagesByTrade = new Map();
+  for (const img of imgRows) {
+    if (!imagesByTrade.has(img.tradeId)) imagesByTrade.set(img.tradeId, []);
+    imagesByTrade.get(img.tradeId).push({
+      id: img.id,
+      imagePath: img.imagePath,
+      imageExists: screenshotExists(img.imagePath),
+      displayOrder: img.displayOrder
+    });
+  }
+
+  return tradeRows.map((row) => {
+    const imgs = imagesByTrade.get(row.id) || [];
+    const primaryPath = imgs.length > 0 ? imgs[0].imagePath : row.screenshot_path;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      strategyId: row.strategy_id,
+      strategyName: row.strategy_name,
+      tradeCode: row.trade_code,
+      tradeDate: row.trade_date,
+      tradeTime: row.trade_time,
+      tradeTimeDisplay: formatTime12h(row.trade_time),
+      tradeDay: row.trade_day,
+      assetId: row.asset_id,
+      assetName: row.asset_name,
+      timeframeId: row.timeframe_id,
+      timeframeName: row.timeframe_name,
+      direction: row.direction,
+      phase: row.phase,
+      chartVisibility: row.chart_visibility,
+      marketId: row.market_id !== undefined && row.market_id !== null ? row.market_id : null,
+      marketName: row.market_name || null,
+      sessionId: row.session_id !== undefined && row.session_id !== null ? row.session_id : null,
+      sessionName: row.session_name || null,
+      riskAmount: row.risk_amount !== undefined && row.risk_amount !== null ? row.risk_amount : null,
+      rrRatio: row.rr_ratio !== undefined && row.rr_ratio !== null ? row.rr_ratio : null,
+      pnlAmount: row.pnl_amount !== undefined && row.pnl_amount !== null ? row.pnl_amount : null,
+      pnlPerR: row.pnl_per_r !== undefined && row.pnl_per_r !== null ? row.pnl_per_r : null,
+      screenshotPath: primaryPath,
+      screenshotExists: primaryPath ? screenshotExists(primaryPath) : false,
+      images: imgs,
+      personalNotes: row.personal_notes || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      rrResults: rrByTrade.get(row.id) || [],
+      ruleResults: rulesByTrade.get(row.id) || []
+    };
+  });
 }
 
 function getTradeById(userId, tradeId) {
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT t.*, s.name AS strategy_name, a.name AS asset_name, tf.name AS timeframe_name
+      `SELECT t.*, s.name AS strategy_name, a.name AS asset_name, tf.name AS timeframe_name,
+              m.name AS market_name, sess.name AS session_name
        FROM trades t
        JOIN strategies s ON s.id = t.strategy_id
        JOIN assets a ON a.id = t.asset_id
        JOIN timeframes tf ON tf.id = t.timeframe_id
+       LEFT JOIN markets m ON m.id = t.market_id
+       LEFT JOIN sessions sess ON sess.id = t.session_id
        WHERE t.id = ? AND t.user_id = ?`
     )
     .get(Number(tradeId), userId);
@@ -280,6 +319,7 @@ function validateTradePayload(db, userId, payload, existingTrade = null) {
   const activeRrIds = new Set(activeRrRows.map((r) => r.id));
 
   const incomingRrMap = new Map();
+  const incomingRrMetaMap = new Map();
   if (Array.isArray(payload.rrResults)) {
     for (const item of payload.rrResults) {
       const rrId = Number(item.strategyRrId);
@@ -287,7 +327,19 @@ function validateTradePayload(db, userId, payload, existingTrade = null) {
       if (!VALID_RR_RESULTS.has(res)) {
         throw new Error('Invalid R:R result value. Must be Win, Loss, or Pending.');
       }
+      const riskVal =
+        item.riskAmount !== undefined && item.riskAmount !== null && item.riskAmount !== ''
+          ? Number(item.riskAmount)
+          : null;
+      const pnlVal =
+        item.pnlAmount !== undefined && item.pnlAmount !== null && item.pnlAmount !== ''
+          ? Number(item.pnlAmount)
+          : null;
       incomingRrMap.set(rrId, res);
+      incomingRrMetaMap.set(rrId, {
+        riskAmount: Number.isFinite(riskVal) ? riskVal : null,
+        pnlAmount: Number.isFinite(pnlVal) ? pnlVal : null
+      });
     }
   }
   for (const activeId of activeRrIds) {
@@ -336,6 +388,60 @@ function validateTradePayload(db, userId, payload, existingTrade = null) {
 
   const personalNotes = typeof payload.personalNotes === 'string' ? payload.personalNotes : '';
 
+  let marketId = null;
+  if (payload.marketId !== undefined && payload.marketId !== null && payload.marketId !== '') {
+    const mid = Number(payload.marketId);
+    const mRow = db.prepare('SELECT id FROM markets WHERE id = ?').get(mid);
+    if (!mRow) {
+      throw new Error('Selected market does not exist.');
+    }
+    marketId = mid;
+  }
+
+  let sessionId = null;
+  if (payload.sessionId !== undefined && payload.sessionId !== null && payload.sessionId !== '') {
+    const sessId = Number(payload.sessionId);
+    const sessRow = db.prepare('SELECT id, market_id FROM sessions WHERE id = ?').get(sessId);
+    if (!sessRow) {
+      throw new Error('Selected session does not exist.');
+    }
+    if (marketId !== null && sessRow.market_id !== marketId) {
+      throw new Error('Selected session does not belong to the chosen market.');
+    }
+    sessionId = sessId;
+    if (marketId === null) {
+      marketId = sessRow.market_id;
+    }
+  }
+
+  const parseOptNum = (val, label) => {
+    if (val === undefined || val === null || val === '') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n)) {
+      throw new Error(`${label} must be a valid number.`);
+    }
+    return n;
+  };
+
+  const riskAmount = parseOptNum(payload.riskAmount, 'Risk amount');
+  if (riskAmount !== null && riskAmount < 0) {
+    throw new Error('Risk amount cannot be negative.');
+  }
+  const rrRatio = parseOptNum(payload.rrRatio, 'Realized R:R ratio');
+  let pnlAmount = parseOptNum(payload.pnlAmount, 'P/L amount');
+  if (pnlAmount === null && riskAmount !== null && rrRatio !== null) {
+    pnlAmount = Math.round((riskAmount * rrRatio + Number.EPSILON) * 100) / 100;
+  }
+
+  let pnlPerR = parseOptNum(payload.pnlPerR, 'P/L per R');
+  if (pnlPerR === null) {
+    if (riskAmount !== null && riskAmount > 0 && pnlAmount !== null) {
+      pnlPerR = Math.round((pnlAmount / riskAmount + Number.EPSILON) * 100) / 100;
+    } else if (rrRatio !== null) {
+      pnlPerR = rrRatio;
+    }
+  }
+
   return {
     strategyId,
     phase,
@@ -346,7 +452,14 @@ function validateTradePayload(db, userId, payload, existingTrade = null) {
     assetId,
     timeframeId,
     direction,
+    marketId,
+    sessionId,
+    riskAmount,
+    rrRatio,
+    pnlAmount,
+    pnlPerR,
     incomingRrMap,
+    incomingRrMetaMap,
     activeRrIds,
     incomingRuleMap,
     activeRuleIds,
@@ -359,23 +472,34 @@ function createTrade(userId, payload) {
   const valid = validateTradePayload(db, userId, payload, null);
   const now = new Date().toISOString();
 
-  let newScreenshotPath = null;
+  const incomingImages = Array.isArray(payload.screenshots)
+    ? payload.screenshots
+    : payload.screenshot
+      ? [payload.screenshot]
+      : [];
+
+  const savedPaths = [];
   let tradeId = null;
 
   const txn = db.transaction(() => {
     const tradeCode = allocateNextTradeCode(db, userId);
 
-    if (payload.screenshot) {
-      newScreenshotPath = saveTradeScreenshot(userId, tradeCode, payload.screenshot);
+    for (let i = 0; i < incomingImages.length; i += 1) {
+      const suffix = incomingImages.length === 1 && i === 0 ? '' : `${i + 1}_${Date.now()}`;
+      const rel = saveTradeScreenshot(userId, tradeCode, incomingImages[i], suffix);
+      savedPaths.push(rel);
     }
+
+    const primaryPath = savedPaths[0] || null;
 
     const info = db
       .prepare(
         `INSERT INTO trades (
            user_id, strategy_id, trade_code, trade_date, trade_time, trade_day,
            asset_id, timeframe_id, direction, phase, chart_visibility,
+           market_id, session_id, risk_amount, rr_ratio, pnl_amount, pnl_per_r,
            screenshot_path, personal_notes, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         userId,
@@ -389,7 +513,13 @@ function createTrade(userId, payload) {
         valid.direction,
         valid.phase,
         valid.chartVisibility,
-        newScreenshotPath,
+        valid.marketId,
+        valid.sessionId,
+        valid.riskAmount,
+        valid.rrRatio,
+        valid.pnlAmount,
+        valid.pnlPerR,
+        primaryPath,
         valid.personalNotes,
         now,
         now
@@ -397,11 +527,19 @@ function createTrade(userId, payload) {
 
     tradeId = Number(info.lastInsertRowid);
 
+    const insImg = db.prepare(
+      'INSERT INTO trade_images (trade_id, image_path, display_order, created_at) VALUES (?, ?, ?, ?)'
+    );
+    for (let i = 0; i < savedPaths.length; i += 1) {
+      insImg.run(tradeId, savedPaths[i], i, now);
+    }
+
     const insRr = db.prepare(
-      'INSERT INTO trade_rr_results (trade_id, strategy_rr_id, result) VALUES (?, ?, ?)'
+      'INSERT INTO trade_rr_results (trade_id, strategy_rr_id, result, risk_amount, pnl_amount) VALUES (?, ?, ?, ?, ?)'
     );
     for (const rrId of valid.activeRrIds) {
-      insRr.run(tradeId, rrId, valid.incomingRrMap.get(rrId));
+      const meta = valid.incomingRrMetaMap.get(rrId) || { riskAmount: null, pnlAmount: null };
+      insRr.run(tradeId, rrId, valid.incomingRrMap.get(rrId), meta.riskAmount, meta.pnlAmount);
     }
 
     const insRule = db.prepare(
@@ -415,8 +553,8 @@ function createTrade(userId, payload) {
   try {
     txn.immediate();
   } catch (err) {
-    if (newScreenshotPath) {
-      deleteScreenshotFile(newScreenshotPath);
+    for (const p of savedPaths) {
+      deleteScreenshotFile(p);
     }
     throw err;
   }
@@ -435,33 +573,70 @@ function updateTrade(userId, tradeId, payload) {
   const valid = validateTradePayload(db, userId, payload, existing);
   const now = new Date().toISOString();
 
-  const screenshotAction = payload.screenshotAction || (payload.screenshot ? 'replace' : 'keep');
-  let nextScreenshotPath = existing.screenshot_path;
-  let wroteNewFile = false;
-  let fileToDeleteAfterCommit = null;
+  const existingImages = db
+    .prepare('SELECT id, image_path FROM trade_images WHERE trade_id = ? ORDER BY display_order ASC, id ASC')
+    .all(tid);
 
-  if (screenshotAction === 'remove') {
-    nextScreenshotPath = null;
-    if (existing.screenshot_path) {
-      fileToDeleteAfterCommit = existing.screenshot_path;
+  const useMultiApi = Array.isArray(payload.keptImageIds) || Array.isArray(payload.newScreenshots);
+  const newlyWrittenFiles = [];
+  const filesToDeleteAfterCommit = [];
+  let finalPaths = [];
+
+  if (useMultiApi) {
+    const keptSet = new Set((payload.keptImageIds || []).map(Number));
+    for (const img of existingImages) {
+      if (keptSet.has(img.id)) {
+        finalPaths.push(img.image_path);
+      } else {
+        filesToDeleteAfterCommit.push(img.image_path);
+      }
     }
-  } else if (screenshotAction === 'replace') {
-    if (!payload.screenshot) {
-      throw new Error('Replacement screenshot data is missing.');
+    const newList = Array.isArray(payload.newScreenshots) ? payload.newScreenshots : [];
+    for (let i = 0; i < newList.length; i += 1) {
+      const suffix = `${Date.now()}_${i + 1}`;
+      const rel = saveTradeScreenshot(userId, existing.trade_code, newList[i], suffix);
+      newlyWrittenFiles.push(rel);
+      finalPaths.push(rel);
     }
-    nextScreenshotPath = saveTradeScreenshot(userId, existing.trade_code, payload.screenshot);
-    wroteNewFile = true;
-    if (existing.screenshot_path && existing.screenshot_path !== nextScreenshotPath) {
-      fileToDeleteAfterCommit = existing.screenshot_path;
+  } else {
+    const screenshotAction = payload.screenshotAction || (payload.screenshot ? 'replace' : 'keep');
+    if (screenshotAction === 'remove') {
+      for (const img of existingImages) {
+        filesToDeleteAfterCommit.push(img.image_path);
+      }
+      if (existing.screenshot_path) filesToDeleteAfterCommit.push(existing.screenshot_path);
+      finalPaths = [];
+    } else if (screenshotAction === 'replace') {
+      if (!payload.screenshot) {
+        throw new Error('Replacement screenshot data is missing.');
+      }
+      const rel = saveTradeScreenshot(userId, existing.trade_code, payload.screenshot);
+      newlyWrittenFiles.push(rel);
+      for (const img of existingImages) {
+        if (img.image_path !== rel) filesToDeleteAfterCommit.push(img.image_path);
+      }
+      if (existing.screenshot_path && existing.screenshot_path !== rel) {
+        filesToDeleteAfterCommit.push(existing.screenshot_path);
+      }
+      finalPaths = [rel];
+    } else {
+      finalPaths = existingImages.map((img) => img.image_path);
+      if (finalPaths.length === 0 && existing.screenshot_path) {
+        finalPaths = [existing.screenshot_path];
+      }
     }
   }
+
+  const nextScreenshotPath = finalPaths[0] || null;
 
   const txn = db.transaction(() => {
     db.prepare(
       `UPDATE trades SET
          strategy_id = ?, trade_date = ?, trade_time = ?, trade_day = ?,
          asset_id = ?, timeframe_id = ?, direction = ?, phase = ?,
-         chart_visibility = ?, screenshot_path = ?, personal_notes = ?, updated_at = ?
+         chart_visibility = ?, market_id = ?, session_id = ?,
+         risk_amount = ?, rr_ratio = ?, pnl_amount = ?, pnl_per_r = ?,
+         screenshot_path = ?, personal_notes = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`
     ).run(
       valid.strategyId,
@@ -473,6 +648,12 @@ function updateTrade(userId, tradeId, payload) {
       valid.direction,
       valid.phase,
       valid.chartVisibility,
+      valid.marketId,
+      valid.sessionId,
+      valid.riskAmount,
+      valid.rrRatio,
+      valid.pnlAmount,
+      valid.pnlPerR,
       nextScreenshotPath,
       valid.personalNotes,
       now,
@@ -480,22 +661,34 @@ function updateTrade(userId, tradeId, payload) {
       userId
     );
 
+    db.prepare('DELETE FROM trade_images WHERE trade_id = ?').run(tid);
+    const insImg = db.prepare(
+      'INSERT INTO trade_images (trade_id, image_path, display_order, created_at) VALUES (?, ?, ?, ?)'
+    );
+    for (let i = 0; i < finalPaths.length; i += 1) {
+      insImg.run(tid, finalPaths[i], i, now);
+    }
+
     if (existing.strategy_id !== valid.strategyId) {
       db.prepare('DELETE FROM trade_rr_results WHERE trade_id = ?').run(tid);
       db.prepare('DELETE FROM trade_rule_results WHERE trade_id = ?').run(tid);
     }
 
     const upsertRr = db.prepare(
-      `INSERT INTO trade_rr_results (trade_id, strategy_rr_id, result)
-       VALUES (?, ?, ?)
-       ON CONFLICT(trade_id, strategy_rr_id) DO UPDATE SET result = excluded.result`
+      `INSERT INTO trade_rr_results (trade_id, strategy_rr_id, result, risk_amount, pnl_amount)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(trade_id, strategy_rr_id) DO UPDATE SET
+         result = excluded.result,
+         risk_amount = excluded.risk_amount,
+         pnl_amount = excluded.pnl_amount`
     );
     for (const [rrId, res] of valid.incomingRrMap.entries()) {
       const belongsToStrategy = db
         .prepare('SELECT 1 FROM strategy_rr WHERE id = ? AND strategy_id = ?')
         .get(rrId, valid.strategyId);
       if (belongsToStrategy) {
-        upsertRr.run(tid, rrId, res);
+        const meta = valid.incomingRrMetaMap.get(rrId) || { riskAmount: null, pnlAmount: null };
+        upsertRr.run(tid, rrId, res, meta.riskAmount, meta.pnlAmount);
       }
     }
 
@@ -516,12 +709,14 @@ function updateTrade(userId, tradeId, payload) {
 
   try {
     txn();
-    if (fileToDeleteAfterCommit) {
-      deleteScreenshotFile(fileToDeleteAfterCommit);
+    for (const f of new Set(filesToDeleteAfterCommit)) {
+      if (!finalPaths.includes(f)) {
+        deleteScreenshotFile(f);
+      }
     }
   } catch (err) {
-    if (wroteNewFile && nextScreenshotPath !== existing.screenshot_path) {
-      deleteScreenshotFile(nextScreenshotPath);
+    for (const f of newlyWrittenFiles) {
+      deleteScreenshotFile(f);
     }
     throw err;
   }
@@ -539,13 +734,17 @@ function deleteTrade(userId, tradeId) {
     throw new Error('Trade not found or access denied.');
   }
 
+  const imgRows = db.prepare('SELECT image_path FROM trade_images WHERE trade_id = ?').all(tid);
+
   const txn = db.transaction(() => {
     db.prepare('DELETE FROM trades WHERE id = ? AND user_id = ?').run(tid, userId);
   });
   txn();
 
-  if (existing.screenshot_path) {
-    deleteScreenshotFile(existing.screenshot_path);
+  const toDelete = new Set(imgRows.map((r) => r.image_path));
+  if (existing.screenshot_path) toDelete.add(existing.screenshot_path);
+  for (const p of toDelete) {
+    deleteScreenshotFile(p);
   }
   return { deletedId: tid };
 }
@@ -594,6 +793,16 @@ function listTrades(userId, filters = {}) {
     params.push(filters.direction);
   }
 
+  if (filters.marketId) {
+    conditions.push('t.market_id = ?');
+    params.push(Number(filters.marketId));
+  }
+
+  if (filters.sessionId) {
+    conditions.push('t.session_id = ?');
+    params.push(Number(filters.sessionId));
+  }
+
   if (filters.tradeDate) {
     conditions.push('t.trade_date = ?');
     params.push(String(filters.tradeDate));
@@ -620,11 +829,14 @@ function listTrades(userId, filters = {}) {
 
   const sortOrder = filters.sortOrder === 'asc' ? 'ASC' : 'DESC';
   const sql = `
-    SELECT t.*, s.name AS strategy_name, a.name AS asset_name, tf.name AS timeframe_name
+    SELECT t.*, s.name AS strategy_name, a.name AS asset_name, tf.name AS timeframe_name,
+           m.name AS market_name, sess.name AS session_name
     FROM trades t
     JOIN strategies s ON s.id = t.strategy_id
     JOIN assets a ON a.id = t.asset_id
     JOIN timeframes tf ON tf.id = t.timeframe_id
+    LEFT JOIN markets m ON m.id = t.market_id
+    LEFT JOIN sessions sess ON sess.id = t.session_id
     WHERE ${conditions.join(' AND ')}
     ORDER BY t.trade_date ${sortOrder}, t.trade_time ${sortOrder}, t.id ${sortOrder}
   `;

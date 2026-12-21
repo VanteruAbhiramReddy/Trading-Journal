@@ -83,22 +83,31 @@ function buildUserExportPayload(userId) {
 
   const screenshotFiles = [];
   const exportedTrades = trades.map((t) => {
-    let screenshotArchivePath = null;
-    if (t.screenshotPath) {
+    const tradeImgList =
+      Array.isArray(t.images) && t.images.length > 0
+        ? t.images.map((i) => i.imagePath)
+        : t.screenshotPath
+          ? [t.screenshotPath]
+          : [];
+
+    const screenshotArchivePaths = [];
+    for (let idx = 0; idx < tradeImgList.length; idx += 1) {
       try {
-        const diskPath = resolveUserScreenshotPath(t.screenshotPath);
+        const diskPath = resolveUserScreenshotPath(tradeImgList[idx]);
         if (diskPath && fs.existsSync(diskPath)) {
           const ext = path.extname(diskPath).toLowerCase();
-          screenshotArchivePath = `screenshots/${t.tradeCode}${ext}`;
-          screenshotFiles.push({
-            archivePath: screenshotArchivePath,
-            diskPath
-          });
+          const archPath =
+            idx === 0 && tradeImgList.length === 1
+              ? `screenshots/${t.tradeCode}${ext}`
+              : `screenshots/${t.tradeCode}_${idx + 1}${ext}`;
+          screenshotArchivePaths.push(archPath);
+          screenshotFiles.push({ archivePath: archPath, diskPath });
         }
       } catch {
-        screenshotArchivePath = null;
+        // skip unreadable file
       }
     }
+    const screenshotArchivePath = screenshotArchivePaths[0] || null;
 
     return {
       strategyExportKey: strategyExportKeyMap.get(t.strategyId) || null,
@@ -114,6 +123,7 @@ function buildUserExportPayload(userId) {
       phase: t.phase,
       chartVisibility: t.chartVisibility,
       screenshotArchivePath,
+      screenshotArchivePaths,
       personalNotes: t.personalNotes,
       rrResults: t.rrResults.map((r) => ({
         rrExportKey: rrExportKeyMap.get(r.strategyRrId) || null,
@@ -131,26 +141,36 @@ function buildUserExportPayload(userId) {
   });
 
   const exportedNotes = notes.map((n) => {
-    let imageArchivePath = null;
-    if (n.imagePath) {
+    const noteImgList =
+      Array.isArray(n.images) && n.images.length > 0
+        ? n.images.map((i) => i.imagePath)
+        : n.imagePath
+          ? [n.imagePath]
+          : [];
+
+    const imageArchivePaths = [];
+    for (let idx = 0; idx < noteImgList.length; idx += 1) {
       try {
-        const diskPath = resolveUserScreenshotPath(n.imagePath);
+        const diskPath = resolveUserScreenshotPath(noteImgList[idx]);
         if (diskPath && fs.existsSync(diskPath)) {
           const ext = path.extname(diskPath).toLowerCase();
-          imageArchivePath = `screenshots/note_${n.id}${ext}`;
-          screenshotFiles.push({
-            archivePath: imageArchivePath,
-            diskPath
-          });
+          const archPath =
+            idx === 0 && noteImgList.length === 1
+              ? `screenshots/note_${n.id}${ext}`
+              : `screenshots/note_${n.id}_${idx + 1}${ext}`;
+          imageArchivePaths.push(archPath);
+          screenshotFiles.push({ archivePath: archPath, diskPath });
         }
       } catch {
-        imageArchivePath = null;
+        // skip unreadable file
       }
     }
+    const imageArchivePath = imageArchivePaths[0] || null;
     return {
       title: n.title,
       description: n.description,
       imageArchivePath,
+      imageArchivePaths,
       createdAt: n.createdAt,
       updatedAt: n.updatedAt
     };

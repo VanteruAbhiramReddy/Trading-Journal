@@ -43,14 +43,29 @@ window.TraderZ = window.TraderZ || {};
           : 'Unseen Historical Chart'
         : 'N/A';
 
-    const screenshotHtml = trade.screenshotPath
-      ? `<img
-           src="${getMediaUrl(trade.screenshotPath, trade.updatedAt)}"
-           alt="Trade ${escapeHtml(trade.tradeCode)} Screenshot"
-           class="screenshot-detail-img"
-           onerror="this.outerHTML='<div class=\\'empty-state\\' style=\\'padding:24px;\\'>Screenshot file is missing or unreadable on disk.</div>'"
-         />`
-      : `<div class="empty-state" style="padding:24px;">No screenshot attached to this trade.</div>`;
+    const tradeImages =
+      Array.isArray(trade.images) && trade.images.length > 0
+        ? trade.images.map((i) => i.imagePath)
+        : trade.screenshotPath
+          ? [trade.screenshotPath]
+          : [];
+
+    const screenshotHtml =
+      tradeImages.length > 0
+        ? `<div style="display:flex; flex-direction:column; gap:12px;">
+            ${tradeImages
+              .map(
+                (imgPath, idx) =>
+                  `<img
+                     src="${getMediaUrl(imgPath, trade.updatedAt)}"
+                     alt="Trade ${escapeHtml(trade.tradeCode)} Screenshot ${idx + 1}"
+                     class="screenshot-detail-img"
+                     onerror="this.outerHTML='<div class=\\'empty-state\\' style=\\'padding:24px;\\'>Screenshot file is missing or unreadable on disk.</div>'"
+                   />`
+              )
+              .join('')}
+           </div>`
+        : `<div class="empty-state" style="padding:24px;">No screenshots attached to this trade.</div>`;
 
     body.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
@@ -75,6 +90,19 @@ window.TraderZ = window.TraderZ || {};
           <span class="overview-meta-label">Asset &amp; Timeframe</span>
           <span>${escapeHtml(trade.assetName)} · ${escapeHtml(trade.timeframeName)}</span>
         </div>
+        <div class="overview-meta-item">
+          <span class="overview-meta-label">Market &amp; Session</span>
+          <span>${escapeHtml(trade.marketName || 'Unassigned')} · ${escapeHtml(trade.sessionName || 'Unassigned')}</span>
+        </div>
+        <div class="overview-meta-item">
+          <span class="overview-meta-label">Risk / Realized R / P&amp;L</span>
+          <span>
+            Risk: ${trade.riskAmount !== null && trade.riskAmount !== undefined ? trade.riskAmount : '-'} ·
+            R: ${trade.rrRatio !== null && trade.rrRatio !== undefined ? `${trade.rrRatio}R` : '-'} ·
+            P/L: ${trade.pnlAmount !== null && trade.pnlAmount !== undefined ? trade.pnlAmount : '-'}
+            ${trade.pnlPerR !== null && trade.pnlPerR !== undefined ? ` (${trade.pnlPerR}/R)` : ''}
+          </span>
+        </div>
         ${
           trade.phase === 'backtest'
             ? `<div class="overview-meta-item">
@@ -97,7 +125,11 @@ window.TraderZ = window.TraderZ || {};
                       (r) =>
                         `<span class="badge badge-${r.result.toLowerCase()}">${escapeHtml(
                           r.label
-                        )}: ${escapeHtml(r.result)}${r.isActive ? '' : ' (Archived)'}</span>`
+                        )}: ${escapeHtml(r.result)}${
+                          r.riskAmount !== null && r.riskAmount !== undefined ? ` · Risk ${r.riskAmount}` : ''
+                        }${
+                          r.pnlAmount !== null && r.pnlAmount !== undefined ? ` · P/L ${r.pnlAmount}` : ''
+                        }${r.isActive ? '' : ' (Archived)'}</span>`
                     )
                     .join('')}
                 </div>`
@@ -127,7 +159,7 @@ window.TraderZ = window.TraderZ || {};
       </div>
 
       <div style="margin-bottom:16px;">
-        <div class="overview-meta-label" style="margin-bottom:8px;">Chart Screenshot</div>
+        <div class="overview-meta-label" style="margin-bottom:8px;">Chart Screenshots (${tradeImages.length})</div>
         ${screenshotHtml}
       </div>
 
@@ -190,6 +222,8 @@ window.TraderZ = window.TraderZ || {};
     const filterState = {
       phase: 'backtest',
       viewMode: 'tile', // 'tile' | 'grid'
+      marketId: '',
+      sessionId: '',
       assetId: '',
       timeframeId: '',
       direction: '',
@@ -201,7 +235,17 @@ window.TraderZ = window.TraderZ || {};
     };
 
     let trades = [];
+    let allMarkets = [];
+    let allSessions = [];
     let activeLoadSeq = 0;
+
+    Promise.all([window.api.markets.list(), window.api.sessions.list()])
+      .then(([m, s]) => {
+        allMarkets = m || [];
+        allSessions = s || [];
+        renderFilters();
+      })
+      .catch(() => {});
 
     container.innerHTML = `
       <div class="workspace-switcher" style="margin-bottom:14px;">
@@ -245,6 +289,35 @@ window.TraderZ = window.TraderZ || {};
           <input id="fSearchCode" type="text" class="form-input" placeholder="e.g. T-0001" value="${escapeHtml(
             filterState.searchCode
           )}" />
+        </div>
+        <div class="filter-field">
+          <label for="fMarket">Market</label>
+          <select id="fMarket" class="form-select">
+            <option value="">All Markets</option>
+            ${allMarkets
+              .map(
+                (m) =>
+                  `<option value="${m.id}" ${Number(filterState.marketId) === m.id ? 'selected' : ''}>${escapeHtml(
+                    m.name
+                  )}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="filter-field">
+          <label for="fSession">Session</label>
+          <select id="fSession" class="form-select">
+            <option value="">All Sessions</option>
+            ${allSessions
+              .filter((s) => !filterState.marketId || s.marketId === Number(filterState.marketId))
+              .map(
+                (s) =>
+                  `<option value="${s.id}" ${Number(filterState.sessionId) === s.id ? 'selected' : ''}>${escapeHtml(
+                    s.name
+                  )} (${escapeHtml(s.marketName)})</option>`
+              )
+              .join('')}
+          </select>
         </div>
         <div class="filter-field">
           <label for="fAsset">Asset</label>
@@ -333,6 +406,24 @@ window.TraderZ = window.TraderZ || {};
         filterState.searchCode = e.target.value;
         debouncedFetch();
       });
+      filtersBar.querySelector('#fMarket').addEventListener('change', (e) => {
+        filterState.marketId = e.target.value;
+        if (
+          filterState.marketId &&
+          filterState.sessionId &&
+          !allSessions.some(
+            (s) => s.id === Number(filterState.sessionId) && s.marketId === Number(filterState.marketId)
+          )
+        ) {
+          filterState.sessionId = '';
+        }
+        renderFilters();
+        fetchAndRenderTrades();
+      });
+      filtersBar.querySelector('#fSession').addEventListener('change', (e) => {
+        filterState.sessionId = e.target.value;
+        fetchAndRenderTrades();
+      });
       filtersBar.querySelector('#fAsset').addEventListener('change', (e) => {
         filterState.assetId = e.target.value;
         fetchAndRenderTrades();
@@ -367,6 +458,8 @@ window.TraderZ = window.TraderZ || {};
       }
 
       filtersBar.querySelector('#resetFiltersBtn').addEventListener('click', () => {
+        filterState.marketId = '';
+        filterState.sessionId = '';
         filterState.assetId = '';
         filterState.timeframeId = '';
         filterState.direction = '';
@@ -501,6 +594,8 @@ window.TraderZ = window.TraderZ || {};
         const result = await window.api.trades.list({
           strategyId: strategy.id,
           phase: filterState.phase,
+          marketId: filterState.marketId || null,
+          sessionId: filterState.sessionId || null,
           assetId: filterState.assetId || null,
           timeframeId: filterState.timeframeId || null,
           direction: filterState.direction || null,

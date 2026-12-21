@@ -6,8 +6,11 @@ window.TraderZ = window.TraderZ || {};
     const { escapeHtml, debounce, formatDateTime, getMediaUrl } = utils;
 
     let notes = [];
+    let collections = [];
     let selectedNoteId = null;
     let searchQuery = '';
+    let viewFilter = 'all'; // 'all' | 'standalone' | 'collections'
+    let selectedCollectionFilter = ''; // '' | collectionId
     let isEditing = false;
     let activePasteHandler = null;
 
@@ -19,14 +22,46 @@ window.TraderZ = window.TraderZ || {};
     }
 
     async function fetchNotes() {
-      notes = await window.api.notes.list(searchQuery);
+      let collectionIdParam = 'all';
+      if (viewFilter === 'standalone') {
+        collectionIdParam = 'standalone';
+      } else if (viewFilter === 'collections') {
+        collectionIdParam = selectedCollectionFilter ? Number(selectedCollectionFilter) : 'collections';
+      } else if (selectedCollectionFilter) {
+        collectionIdParam = Number(selectedCollectionFilter);
+      }
+
+      [collections, notes] = await Promise.all([
+        window.api.notes.listCollections(),
+        window.api.notes.list({ search: searchQuery, collectionId: collectionIdParam })
+      ]);
+
       if (selectedNoteId && !notes.some((n) => n.id === selectedNoteId)) {
         selectedNoteId = notes[0]?.id || null;
         isEditing = false;
       } else if (!selectedNoteId && notes.length > 0 && !isEditing) {
         selectedNoteId = notes[0].id;
       }
+      renderCollectionFilterDropdown();
       renderListAndDetail();
+    }
+
+    function renderCollectionFilterDropdown() {
+      const sel = container.querySelector('#notesCollectionSelect');
+      if (!sel) return;
+      const show = viewFilter === 'collections' || viewFilter === 'all';
+      sel.style.display = show ? 'block' : 'none';
+      sel.innerHTML = `
+        <option value="">All Collections</option>
+        ${collections
+          .map(
+            (c) =>
+              `<option value="${c.id}" ${
+                String(selectedCollectionFilter) === String(c.id) ? 'selected' : ''
+              }>${escapeHtml(c.name)}</option>`
+          )
+          .join('')}
+      `;
     }
 
     function openCreateOrEditForm(existing = null) {
@@ -37,47 +72,87 @@ window.TraderZ = window.TraderZ || {};
       const formState = {
         title: existing ? existing.title : '',
         description: existing ? existing.description : '',
-        imageAction: existing && existing.imagePath ? 'keep' : 'none',
-        existingImagePath: existing ? existing.imagePath : null,
-        newImage: null
+        collectionId: existing && existing.collectionId ? String(existing.collectionId) : '',
+        existingImages: existing
+          ? Array.isArray(existing.images) && existing.images.length > 0
+            ? [...existing.images]
+            : existing.imagePath
+              ? [{ id: null, imagePath: existing.imagePath }]
+              : []
+          : [],
+        newImages: []
       };
 
       function renderForm() {
-        let previewHtml =
-          '<span class="text-muted" style="font-size:12px;">No image attached. Upload a PNG, JPG, JPEG, or WebP file, or press Ctrl+V to paste an image from your clipboard.</span>';
-        if (formState.newImage && formState.newImage.dataUrl) {
-          previewHtml = `<img src="${formState.newImage.dataUrl}" alt="Note Image Preview" class="screenshot-preview-img" />`;
-        } else if (formState.imageAction === 'keep' && formState.existingImagePath) {
-          const src = getMediaUrl(formState.existingImagePath, Date.now());
-          previewHtml = `<img src="${src}" alt="Existing Note Image" class="screenshot-preview-img" onerror="this.outerHTML='<div class=\\'text-muted\\' style=\\'font-size:12px;\\'>Existing image file is missing or unreadable.</div>'" />`;
-        }
+        const totalImages = formState.existingImages.length + formState.newImages.length;
+        const galleryItems = [
+          ...formState.existingImages.map((img, idx) => ({
+            kind: 'existing',
+            idx,
+            src: getMediaUrl(img.imagePath, Date.now())
+          })),
+          ...formState.newImages.map((img, idx) => ({
+            kind: 'new',
+            idx,
+            src: img.dataUrl
+          }))
+        ];
 
-        const hasImage = Boolean(
-          formState.newImage || (formState.imageAction === 'keep' && formState.existingImagePath)
-        );
+        const previewHtml =
+          totalImages === 0
+            ? '<span class="text-muted" style="font-size:12px;">No images attached. Upload one or more PNG, JPG, JPEG, or WebP files, or press Ctrl+V to paste images from your clipboard.</span>'
+            : `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px;">
+                ${galleryItems
+                  .map(
+                    (item) => `
+                  <div style="position:relative; border:1px solid var(--border-color); border-radius:6px; overflow:hidden; background:var(--bg-surface);">
+                    <img src="${item.src}" alt="Note Image" style="width:100%; height:110px; object-fit:cover; display:block;" />
+                    <button type="button" class="btn btn-danger btn-xs remove-note-img-btn" data-kind="${item.kind}" data-idx="${item.idx}" style="position:absolute; top:4px; right:4px; padding:2px 6px;" title="Remove">✕</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`;
+
+        const hasImage = totalImages > 0;
 
         detailPanel.innerHTML = `
           <div class="section-card">
             <h2 class="section-title">${existing ? 'Edit Note' : 'New Personal Note'}</h2>
             <div id="noteErrBox" class="form-error-inline" style="display:none;"></div>
             <form id="noteForm">
-              <div class="form-group">
-                <label class="form-label" for="noteTitleInput">Title *</label>
-                <input id="noteTitleInput" type="text" class="form-input" value="${escapeHtml(
-                  formState.title
-                )}" placeholder="Enter note title..." required />
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label" for="noteTitleInput">Title *</label>
+                  <input id="noteTitleInput" type="text" class="form-input" value="${escapeHtml(
+                    formState.title
+                  )}" placeholder="Enter note title..." required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="noteCollectionInput">Collection <span class="form-label-muted">(optional)</span></label>
+                  <select id="noteCollectionInput" class="form-select">
+                    <option value="">Standalone / No Collection</option>
+                    ${collections
+                      .map(
+                        (c) =>
+                          `<option value="${c.id}" ${
+                            String(formState.collectionId) === String(c.id) ? 'selected' : ''
+                          }>${escapeHtml(c.name)}</option>`
+                      )
+                      .join('')}
+                  </select>
+                </div>
               </div>
 
               <div class="form-group">
-                <label class="form-label">Image <span class="form-label-muted">(optional · PNG, JPG, JPEG, WebP · Upload or Ctrl+V paste)</span></label>
+                <label class="form-label">Images <span class="form-label-muted">(optional · PNG, JPG, JPEG, WebP · Upload multiple or Ctrl+V paste)</span></label>
                 <div class="screenshot-box">
                   <div style="display:flex; gap:8px; flex-wrap:wrap;">
                     <button type="button" id="uploadNoteImageBtn" class="btn btn-secondary btn-sm">
-                      ${hasImage ? 'Replace Image' : 'Upload Image'}
+                      + Add Image(s)
                     </button>
                     ${
                       hasImage
-                        ? '<button type="button" id="removeNoteImageBtn" class="btn btn-ghost btn-sm text-danger">Remove Image</button>'
+                        ? '<button type="button" id="removeNoteImageBtn" class="btn btn-ghost btn-sm text-danger">Clear All</button>'
                         : ''
                     }
                   </div>
@@ -107,30 +182,42 @@ window.TraderZ = window.TraderZ || {};
         titleInput.addEventListener('input', (e) => {
           formState.title = e.target.value;
         });
+        detailPanel.querySelector('#noteCollectionInput').addEventListener('change', (e) => {
+          formState.collectionId = e.target.value;
+        });
         descInput.addEventListener('input', (e) => {
           formState.description = e.target.value;
         });
 
         detailPanel.querySelector('#uploadNoteImageBtn').addEventListener('click', async () => {
           try {
-            const picked = await window.api.notes.pickImageFile();
-            if (!picked) return;
-            formState.newImage = picked;
-            formState.imageAction = 'replace';
+            const picked = await window.api.notes.pickImageFiles();
+            if (!picked || picked.length === 0) return;
+            formState.newImages.push(...picked);
             renderForm();
           } catch (err) {
-            toast.show(err.message || 'Failed to load image.', 'error');
+            toast.show(err.message || 'Failed to load image(s).', 'error');
           }
         });
 
         const removeBtn = detailPanel.querySelector('#removeNoteImageBtn');
         if (removeBtn) {
           removeBtn.addEventListener('click', () => {
-            formState.newImage = null;
-            formState.imageAction = existing ? 'remove' : 'none';
+            formState.existingImages = [];
+            formState.newImages = [];
             renderForm();
           });
         }
+
+        detailPanel.querySelectorAll('.remove-note-img-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const kind = btn.dataset.kind;
+            const idx = Number(btn.dataset.idx);
+            if (kind === 'existing') formState.existingImages.splice(idx, 1);
+            else formState.newImages.splice(idx, 1);
+            renderForm();
+          });
+        });
 
         detailPanel.querySelector('#cancelNoteBtn').addEventListener('click', () => {
           detachPasteHandler();
@@ -157,13 +244,15 @@ window.TraderZ = window.TraderZ || {};
               ? await window.api.notes.update(existing.id, {
                   title,
                   description,
-                  imageAction: formState.imageAction,
-                  image: formState.newImage
+                  collectionId: formState.collectionId ? Number(formState.collectionId) : null,
+                  keptImageIds: formState.existingImages.filter((i) => i.id !== null).map((i) => i.id),
+                  newImages: formState.newImages
                 })
               : await window.api.notes.create({
                   title,
                   description,
-                  image: formState.newImage
+                  collectionId: formState.collectionId ? Number(formState.collectionId) : null,
+                  images: formState.newImages
                 });
             detachPasteHandler();
             selectedNoteId = saved.id;
@@ -199,12 +288,11 @@ window.TraderZ = window.TraderZ || {};
           const mimeType = file.type || 'image/png';
           const ext =
             mimeType === 'image/jpeg' ? '.jpg' : mimeType === 'image/webp' ? '.webp' : '.png';
-          formState.newImage = {
+          formState.newImages.push({
             dataUrl: reader.result,
             mimeType,
             originalName: `clipboard${ext}`
-          };
-          formState.imageAction = 'replace';
+          });
           toast.show('Image pasted from clipboard.', 'success');
           renderForm();
         };
@@ -268,16 +356,29 @@ window.TraderZ = window.TraderZ || {};
         return;
       }
 
-      const imageSectionHtml = selected.imagePath
-        ? `<div style="margin-bottom:16px;">
-             <img
-               src="${getMediaUrl(selected.imagePath, selected.updatedAt)}"
-               alt="${escapeHtml(selected.title)} image"
-               class="screenshot-detail-img"
-               onerror="this.outerHTML='<div class=\\'empty-state\\' style=\\'padding:18px;\\'>Note image file is missing or unreadable on disk.</div>'"
-             />
-           </div>`
-        : '';
+      const noteImages =
+        Array.isArray(selected.images) && selected.images.length > 0
+          ? selected.images.map((i) => i.imagePath)
+          : selected.imagePath
+            ? [selected.imagePath]
+            : [];
+
+      const imageSectionHtml =
+        noteImages.length > 0
+          ? `<div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px;">
+              ${noteImages
+                .map(
+                  (imgPath, idx) =>
+                    `<img
+                       src="${getMediaUrl(imgPath, selected.updatedAt)}"
+                       alt="${escapeHtml(selected.title)} image ${idx + 1}"
+                       class="screenshot-detail-img"
+                       onerror="this.outerHTML='<div class=\\'empty-state\\' style=\\'padding:18px;\\'>Note image file is missing or unreadable on disk.</div>'"
+                     />`
+                )
+                .join('')}
+             </div>`
+          : '';
 
       detailEl.innerHTML = `
         <div class="section-card">
@@ -330,13 +431,22 @@ window.TraderZ = window.TraderZ || {};
       <div class="page-header">
         <div>
           <h1 class="page-title">Personal Notes</h1>
-          <p class="page-subtitle">Private notes and images scoped to your account</p>
+          <p class="page-subtitle">Standalone notes, collections, and images scoped to your account</p>
         </div>
-        <button type="button" id="newNoteBtn" class="btn btn-primary">+ New Note</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="newCollectionBtn" class="btn btn-secondary">+ New Collection</button>
+          <button type="button" id="newNoteBtn" class="btn btn-primary">+ New Note</button>
+        </div>
       </div>
 
       <div class="notes-layout">
         <div class="notes-list-panel">
+          <div class="segmented-control" style="width:100%; justify-content:space-between;">
+            <button type="button" class="segmented-btn notes-view-btn active" data-view="all" style="flex:1; padding:5px 8px; font-size:12px;">All Notes</button>
+            <button type="button" class="segmented-btn notes-view-btn" data-view="standalone" style="flex:1; padding:5px 8px; font-size:12px;">Standalone</button>
+            <button type="button" class="segmented-btn notes-view-btn" data-view="collections" style="flex:1; padding:5px 8px; font-size:12px;">Collections</button>
+          </div>
+          <select id="notesCollectionSelect" class="form-select"></select>
           <input id="notesSearchInput" type="search" class="form-input" placeholder="Search notes..." />
           <div id="notesListItems" class="notes-items"></div>
         </div>
@@ -347,6 +457,80 @@ window.TraderZ = window.TraderZ || {};
     container
       .querySelector('#newNoteBtn')
       .addEventListener('click', () => openCreateOrEditForm(null));
+
+    container.querySelector('#newCollectionBtn').addEventListener('click', () => {
+      const body = document.createElement('div');
+      body.innerHTML = `
+        <div id="colErrBox" class="form-error-inline" style="display:none;"></div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label" for="newColNameInput">Collection Name</label>
+          <input id="newColNameInput" type="text" class="form-input" placeholder="e.g. Playbook Setups, Psychology" />
+        </div>
+      `;
+      const footer = document.createElement('div');
+      footer.style.display = 'flex';
+      footer.style.gap = '8px';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-secondary';
+      cancelBtn.textContent = 'Cancel';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-primary';
+      saveBtn.textContent = 'Create';
+      footer.appendChild(cancelBtn);
+      footer.appendChild(saveBtn);
+
+      const m = modal.open({ title: 'New Note Collection', bodyEl: body, footerEl: footer, size: 'sm' });
+      const inp = body.querySelector('#newColNameInput');
+      const errBox = body.querySelector('#colErrBox');
+      setTimeout(() => inp.focus(), 20);
+
+      const submit = async () => {
+        const name = inp.value.trim();
+        if (!name) {
+          errBox.textContent = 'Collection name cannot be empty.';
+          errBox.style.display = 'block';
+          return;
+        }
+        saveBtn.disabled = true;
+        try {
+          await window.api.notes.createCollection(name);
+          toast.show(`Collection "${name}" created.`, 'success');
+          m.close();
+          await fetchNotes();
+        } catch (err) {
+          errBox.textContent = err.message || 'Failed to create collection.';
+          errBox.style.display = 'block';
+          saveBtn.disabled = false;
+        }
+      };
+      cancelBtn.addEventListener('click', () => m.close());
+      saveBtn.addEventListener('click', submit);
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submit();
+        }
+      });
+    });
+
+    container.querySelectorAll('.notes-view-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        container.querySelectorAll('.notes-view-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        viewFilter = btn.dataset.view;
+        if (viewFilter === 'standalone') {
+          selectedCollectionFilter = '';
+        }
+        fetchNotes();
+      });
+    });
+
+    container.querySelector('#notesCollectionSelect').addEventListener('change', (e) => {
+      selectedCollectionFilter = e.target.value;
+      fetchNotes();
+    });
     container.querySelector('#notesSearchInput').addEventListener(
       'input',
       debounce((e) => {

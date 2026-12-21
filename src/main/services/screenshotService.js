@@ -160,12 +160,14 @@ function saveUserImage(userId, baseFileName, imageInput) {
   return relativePath;
 }
 
-function saveTradeScreenshot(userId, tradeCode, screenshotInput) {
-  return saveUserImage(userId, tradeCode, screenshotInput);
+function saveTradeScreenshot(userId, tradeCode, screenshotInput, suffix = '') {
+  const name = suffix ? `${tradeCode}_${suffix}` : tradeCode;
+  return saveUserImage(userId, name, screenshotInput);
 }
 
-function saveNoteImage(userId, noteId, imageInput) {
-  return saveUserImage(userId, `note_${Number(noteId)}`, imageInput);
+function saveNoteImage(userId, noteId, imageInput, suffix = '') {
+  const name = suffix ? `note_${Number(noteId)}_${suffix}` : `note_${Number(noteId)}`;
+  return saveUserImage(userId, name, imageInput);
 }
 
 function deleteScreenshotFile(relativePath) {

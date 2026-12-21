@@ -7,8 +7,14 @@ window.TraderZ = window.TraderZ || {};
 
     async function loadAndRender() {
       let info = null;
+      let markets = [];
+      let sessions = [];
       try {
-        info = await window.api.system.getInfo();
+        [info, markets, sessions] = await Promise.all([
+          window.api.system.getInfo(),
+          window.api.markets.list(),
+          window.api.sessions.list()
+        ]);
       } catch (err) {
         toast.show(err.message || 'Failed to load settings.', 'error');
         return;
@@ -52,6 +58,49 @@ window.TraderZ = window.TraderZ || {};
               <button type="button" id="checkIntegrityBtn" class="btn btn-secondary btn-sm">Run Integrity Check</button>
             </div>
           </div>
+        </div>
+
+        <div class="section-card" style="margin-top:16px;">
+          <div class="analytics-card-header">
+            <div>
+              <h2 class="section-title" style="margin-bottom:2px;">Global Market-Linked Sessions</h2>
+              <span class="text-muted" style="font-size:12px;">Define trading sessions per market (e.g. London, New York, Asia). Deleting a session preserves legacy trades.</span>
+            </div>
+            <button type="button" id="addSessionBtn" class="btn btn-primary btn-sm">+ Add Session</button>
+          </div>
+          ${
+            sessions.length === 0
+              ? '<div class="text-muted" style="font-size:13px;">No global sessions configured yet.</div>'
+              : `
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Market</th>
+                  <th>Session Name</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sessions
+                  .map(
+                    (s) => `
+                  <tr>
+                    <td><span class="badge badge-market">${escapeHtml(s.marketName)}</span></td>
+                    <td><strong>${escapeHtml(s.name)}</strong></td>
+                    <td>
+                      <div style="display:flex; gap:6px;">
+                        <button type="button" class="btn btn-secondary btn-xs edit-session-btn" data-session-id="${s.id}">Edit</button>
+                        <button type="button" class="btn btn-danger btn-xs delete-session-btn" data-session-id="${s.id}" data-session-name="${escapeHtml(s.name)}">Delete</button>
+                      </div>
+                    </td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>`
+          }
         </div>
 
         <div class="section-card" style="margin-top:16px;">
@@ -124,6 +173,107 @@ window.TraderZ = window.TraderZ || {};
           }
         </div>
       `;
+
+      const openSessionModal = (existing = null) => {
+        const body = document.createElement('div');
+        body.innerHTML = `
+          <div id="sessErrBox" class="form-error-inline" style="display:none;"></div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label" for="sessMarketSelect">Market *</label>
+              <select id="sessMarketSelect" class="form-select">
+                ${markets
+                  .map(
+                    (m) =>
+                      `<option value="${m.id}" ${
+                        existing && existing.marketId === m.id ? 'selected' : ''
+                      }>${escapeHtml(m.name)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" for="sessNameInput">Session Name *</label>
+              <input id="sessNameInput" type="text" class="form-input" value="${escapeHtml(
+                existing ? existing.name : ''
+              )}" placeholder="e.g. London, New York" />
+            </div>
+          </div>
+        `;
+        const footer = document.createElement('div');
+        footer.style.display = 'flex';
+        footer.style.gap = '8px';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-secondary';
+        cancelBtn.textContent = 'Cancel';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-primary';
+        saveBtn.textContent = existing ? 'Save Session' : 'Create Session';
+        footer.appendChild(cancelBtn);
+        footer.appendChild(saveBtn);
+
+        const m = modal.open({
+          title: existing ? `Edit Session — ${existing.name}` : 'Add Market Session',
+          bodyEl: body,
+          footerEl: footer,
+          size: 'md'
+        });
+
+        const errBox = body.querySelector('#sessErrBox');
+        cancelBtn.addEventListener('click', () => m.close());
+        saveBtn.addEventListener('click', async () => {
+          const payload = {
+            marketId: Number(body.querySelector('#sessMarketSelect').value),
+            name: body.querySelector('#sessNameInput').value.trim()
+          };
+          saveBtn.disabled = true;
+          try {
+            if (existing) {
+              await window.api.sessions.update(existing.id, payload);
+              toast.show('Session updated.', 'success');
+            } else {
+              await window.api.sessions.create(payload);
+              toast.show('Session created.', 'success');
+            }
+            m.close();
+            loadAndRender();
+          } catch (err) {
+            errBox.textContent = err.message || 'Failed to save session.';
+            errBox.style.display = 'block';
+            saveBtn.disabled = false;
+          }
+        });
+      };
+
+      container.querySelector('#addSessionBtn').addEventListener('click', () => openSessionModal(null));
+      container.querySelectorAll('.edit-session-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const s = sessions.find((x) => x.id === Number(btn.dataset.sessionId));
+          if (s) openSessionModal(s);
+        });
+      });
+      container.querySelectorAll('.delete-session-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const sid = Number(btn.dataset.sessionId);
+          const sname = btn.dataset.sessionName;
+          const ok = await modal.confirm({
+            title: 'Delete Session',
+            message: `Delete session "${sname}"? Existing trades will remain intact with Session set to Unassigned.`,
+            confirmText: 'Delete',
+            danger: true
+          });
+          if (!ok) return;
+          try {
+            await window.api.sessions.delete(sid);
+            toast.show(`Session "${sname}" deleted.`, 'success');
+            loadAndRender();
+          } catch (err) {
+            toast.show(err.message || 'Failed to delete session.', 'error');
+          }
+        });
+      });
 
       container.querySelector('#setLightBtn').addEventListener('click', () => {
         currentTheme = 'light';

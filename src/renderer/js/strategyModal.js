@@ -18,7 +18,15 @@ window.TraderZ = window.TraderZ || {};
     const state = {
       name: existingStrategy ? existingStrategy.name : '',
       description: existingStrategy ? existingStrategy.description : '',
-      marketId: existingStrategy ? existingStrategy.marketId : '',
+      selectedMarketIds: new Set(
+        existingStrategy
+          ? Array.isArray(existingStrategy.markets) && existingStrategy.markets.length > 0
+            ? existingStrategy.markets.map((m) => m.id)
+            : existingStrategy.marketId
+              ? [existingStrategy.marketId]
+              : []
+          : []
+      ),
       selectedAssetIds: new Set(
         existingStrategy ? existingStrategy.assets.map((a) => a.id) : []
       ),
@@ -220,18 +228,20 @@ window.TraderZ = window.TraderZ || {};
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="stratMarketSelect">Market *</label>
-            <select id="stratMarketSelect" class="form-select">
-              <option value="">-- Select Market --</option>
+            <label class="form-label">Markets * <span class="form-label-muted">(multi-select)</span></label>
+            <div class="chip-list" id="stratMarketsGroup" style="padding:8px; border:1px solid var(--border-color); border-radius:7px; background:var(--bg-input);">
               ${markets
                 .map(
-                  (m) =>
-                    `<option value="${m.id}" ${Number(state.marketId) === m.id ? 'selected' : ''}>${escapeHtml(
-                      m.name
-                    )}</option>`
+                  (m) => `
+                <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-size:13px; padding:2px 6px;">
+                  <input type="checkbox" class="strat-market-cb" value="${m.id}" ${
+                    state.selectedMarketIds.has(m.id) ? 'checked' : ''
+                  } />
+                  <span>${escapeHtml(m.name)}</span>
+                </label>`
                 )
                 .join('')}
-            </select>
+            </div>
           </div>
         </div>
 
@@ -371,8 +381,12 @@ window.TraderZ = window.TraderZ || {};
       body.querySelector('#stratNameInput').addEventListener('input', (e) => {
         state.name = e.target.value;
       });
-      body.querySelector('#stratMarketSelect').addEventListener('change', (e) => {
-        state.marketId = e.target.value;
+      body.querySelectorAll('.strat-market-cb').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const id = Number(cb.value);
+          if (cb.checked) state.selectedMarketIds.add(id);
+          else state.selectedMarketIds.delete(id);
+        });
       });
       body.querySelector('#stratDescInput').addEventListener('input', (e) => {
         state.description = e.target.value;
@@ -543,8 +557,8 @@ window.TraderZ = window.TraderZ || {};
         renderForm();
         return;
       }
-      if (!state.marketId) {
-        errorText = 'Please select a Market category.';
+      if (state.selectedMarketIds.size === 0) {
+        errorText = 'Please select at least one Market category.';
         renderForm();
         return;
       }
@@ -571,10 +585,12 @@ window.TraderZ = window.TraderZ || {};
         }
       }
 
+      const marketIds = Array.from(state.selectedMarketIds);
       const payload = {
         name: state.name.trim(),
         description: state.description.trim(),
-        marketId: Number(state.marketId),
+        marketId: marketIds[0],
+        marketIds,
         assetIds: Array.from(state.selectedAssetIds),
         timeframeIds: Array.from(state.selectedTimeframeIds),
         rrTargets: state.rrTargets,

@@ -196,6 +196,148 @@ const MIGRATIONS = [
         db.exec('ALTER TABLE notes ADD COLUMN image_path TEXT;');
       }
     }
+  },
+  {
+    version: 3,
+    name: 'add_multi_image_tables',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS trade_images (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
+          image_path TEXT NOT NULL,
+          display_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS note_images (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+          image_path TEXT NOT NULL,
+          display_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_trade_images_trade ON trade_images(trade_id, display_order);
+        CREATE INDEX IF NOT EXISTS idx_note_images_note ON note_images(note_id, display_order);
+      `);
+
+      const now = new Date().toISOString();
+      const existingTrades = db
+        .prepare('SELECT id, screenshot_path, created_at FROM trades WHERE screenshot_path IS NOT NULL')
+        .all();
+      const insTradeImg = db.prepare(
+        'INSERT INTO trade_images (trade_id, image_path, display_order, created_at) VALUES (?, ?, 0, ?)'
+      );
+      for (const t of existingTrades) {
+        insTradeImg.run(t.id, t.screenshot_path, t.created_at || now);
+      }
+
+      const existingNotes = db
+        .prepare('SELECT id, image_path, created_at FROM notes WHERE image_path IS NOT NULL')
+        .all();
+      const insNoteImg = db.prepare(
+        'INSERT INTO note_images (note_id, image_path, display_order, created_at) VALUES (?, ?, 0, ?)'
+      );
+      for (const n of existingNotes) {
+        insNoteImg.run(n.id, n.image_path, n.created_at || now);
+      }
+    }
+  },
+  {
+    version: 4,
+    name: 'upgrade_markets_sessions_collections_trade_pnl',
+    up: (db) => {
+      // 1. Collections table for Notes
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS collections (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          UNIQUE(user_id, name)
+        );
+      `);
+
+      // 2. Nullable collection_id on notes
+      const noteCols = db.pragma('table_info(notes)');
+      if (!noteCols.some((c) => c.name === 'collection_id')) {
+        db.exec('ALTER TABLE notes ADD COLUMN collection_id INTEGER REFERENCES collections(id) ON DELETE SET NULL;');
+      }
+
+      // 3. Global Market-Linked Sessions
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sessions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          market_id INTEGER NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          start_time TEXT,
+          end_time TEXT,
+          timezone_ref TEXT,
+          notes TEXT,
+          UNIQUE(market_id, name)
+        );
+      `);
+
+      // 4. Multi-Market Strategies bridge table + backfill from strategies.market_id
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS strategy_markets (
+          strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+          market_id INTEGER NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
+          PRIMARY KEY (strategy_id, market_id)
+        );
+
+        INSERT OR IGNORE INTO strategy_markets (strategy_id, market_id)
+        SELECT id, market_id FROM strategies WHERE market_id IS NOT NULL;
+      `);
+
+      // 5. Nullable columns on trades for Market, Session, and Currency/R P&L
+      const tradeCols = db.pragma('table_info(trades)');
+      const tradeColNames = new Set(tradeCols.map((c) => c.name));
+      if (!tradeColNames.has('market_id')) {
+        db.exec('ALTER TABLE trades ADD COLUMN market_id INTEGER REFERENCES markets(id) ON DELETE SET NULL;');
+      }
+      if (!tradeColNames.has('session_id')) {
+        db.exec('ALTER TABLE trades ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL;');
+      }
+      if (!tradeColNames.has('risk_amount')) {
+        db.exec('ALTER TABLE trades ADD COLUMN risk_amount REAL;');
+      }
+      if (!tradeColNames.has('rr_ratio')) {
+        db.exec('ALTER TABLE trades ADD COLUMN rr_ratio REAL;');
+      }
+      if (!tradeColNames.has('pnl_amount')) {
+        db.exec('ALTER TABLE trades ADD COLUMN pnl_amount REAL;');
+      }
+      if (!tradeColNames.has('pnl_per_r')) {
+        db.exec('ALTER TABLE trades ADD COLUMN pnl_per_r REAL;');
+      }
+
+      // 6. Idempotent indexes
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_notes_collection ON notes(collection_id);
+        CREATE INDEX IF NOT EXISTS idx_sessions_market ON sessions(market_id);
+        CREATE INDEX IF NOT EXISTS idx_strategy_markets_strategy ON strategy_markets(strategy_id);
+        CREATE INDEX IF NOT EXISTS idx_strategy_markets_market ON strategy_markets(market_id);
+        CREATE INDEX IF NOT EXISTS idx_trades_market ON trades(market_id);
+        CREATE INDEX IF NOT EXISTS idx_trades_session ON trades(session_id);
+        CREATE INDEX IF NOT EXISTS idx_trades_market_session ON trades(market_id, session_id);
+      `);
+    }
+  },
+  {
+    version: 5,
+    name: 'add_per_rr_risk_and_pnl',
+    up: (db) => {
+      const cols = db.pragma('table_info(trade_rr_results)');
+      const colNames = new Set(cols.map((c) => c.name));
+      if (!colNames.has('risk_amount')) {
+        db.exec('ALTER TABLE trade_rr_results ADD COLUMN risk_amount REAL;');
+      }
+      if (!colNames.has('pnl_amount')) {
+        db.exec('ALTER TABLE trade_rr_results ADD COLUMN pnl_amount REAL;');
+      }
+    }
   }
 ];
 

@@ -49,12 +49,12 @@ window.TraderZ = window.TraderZ || {};
       timeframeId: '',
       selectedRrId: strategy.rrTargets[0]?.id || '',
       comparisonRrId: strategy.rrTargets[0]?.id || '',
-      equityMode: 'selected', // 'selected' | 'all'
-      drawdownRrMode: 'all', // 'all' | strategyRrId
-      ruleRrMode: 'all', // 'all' | strategyRrId
-      ruleFilterMode: 'all', // 'all' | ruleId
-      directionRrMode: 'all', // 'all' | strategyRrId
-      weekdayRrMode: 'all', // 'all' | strategyRrId
+      equityMode: 'selected',
+      drawdownRrMode: 'all',
+      ruleRrMode: 'all',
+      ruleFilterMode: 'all',
+      directionRrMode: 'all',
+      weekdayRrMode: 'all',
       instrumentSectionAssetId: strategy.assets[0]?.id || '',
       timeframeSectionId: strategy.timeframes[0]?.id || ''
     };
@@ -108,7 +108,7 @@ window.TraderZ = window.TraderZ || {};
       const targetLabel = target ? target.label : '1:R';
       const allBreakdowns = data.perTargetBreakdowns || [];
 
-      // 1. Cumulative Equity Curve (with clear 0R baseline)
+      // 1. Cumulative Equity Curve
       if (filterState.equityMode === 'all' && data.allEquityCurves.length > 0) {
         const maxLen = Math.max(0, ...data.allEquityCurves.map((c) => c.equityPoints.length));
         if (maxLen > 0) {
@@ -186,9 +186,7 @@ window.TraderZ = window.TraderZ || {};
             maintainAspectRatio: false,
             plugins: {
               legend: { labels: { color: colors.text } },
-              tooltip: {
-                callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y}R` }
-              }
+              tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y}R` } }
             },
             scales: {
               x: { ticks: { color: colors.text, maxRotation: 30 }, grid: { color: colors.grid } },
@@ -230,7 +228,7 @@ window.TraderZ = window.TraderZ || {};
         });
       }
 
-      // 3. Drawdown Visualization (All Ratios or Single Ratio)
+      // 3. Drawdown Visualization
       const ddTargets = getTargetGroup(data, filterState.drawdownRrMode);
       const maxDdLen = Math.max(0, ...ddTargets.map((t) => t.kpis.drawdownPoints.length));
       if (maxDdLen > 0) {
@@ -286,7 +284,7 @@ window.TraderZ = window.TraderZ || {};
         });
       }
 
-      // 4. Performance Per Rule Bar Chart (All Ratios or Single Ratio, with Rule Toggle)
+      // 4. Performance Per Rule Bar Chart
       if (data.availableRules.length > 0 && allBreakdowns.length > 0) {
         const ruleTargets = getTargetGroup(data, filterState.ruleRrMode);
         const isSingleRule = filterState.ruleFilterMode !== 'all';
@@ -351,7 +349,6 @@ window.TraderZ = window.TraderZ || {};
           const labels = data.availableRules.map(
             (r) => `${r.ruleName}${r.isActive ? '' : ' (Archived)'}`
           );
-
           const datasets = ruleTargets.map((t, idx) => ({
             label: `${t.label} (Rule=Yes Win %)`,
             data: t.rulePerformance.map((r) => (r.yesHasData ? r.yesSuccessPct : 0)),
@@ -399,7 +396,7 @@ window.TraderZ = window.TraderZ || {};
         }
       }
 
-      // 5. Direction Breakdown: Side-by-side Long & Short Pie Charts per selected/all R:R targets
+      // 5. Direction Breakdown
       const dirTargets = getTargetGroup(data, filterState.directionRrMode);
       for (const t of dirTargets) {
         for (const dir of ['Long', 'Short']) {
@@ -428,7 +425,7 @@ window.TraderZ = window.TraderZ || {};
         }
       }
 
-      // 6. Weekday Breakdown Bar Chart (All Ratios or Single Ratio, all 7 days always present)
+      // 6. Weekday Breakdown Bar Chart
       const weekdayTargets = getTargetGroup(data, filterState.weekdayRrMode);
       if (weekdayTargets.length > 0) {
         const dayLabels = weekdayTargets[0].weekdayBreakdown.map((d) => d.day);
@@ -531,6 +528,55 @@ window.TraderZ = window.TraderZ || {};
           }
         });
       }
+
+      // 9. Win Rate (%) per Session Bar Graph
+      const sessRows = (data.currencyAndSession && data.currencyAndSession.sessionBreakdown) || [];
+      if (sessRows.length > 0) {
+        makeChart('sessionPerfCanvas', {
+          type: 'bar',
+          data: {
+            labels: sessRows.map((s) => `${s.sessionName} (n=${s.setupCount})`),
+            datasets: [
+              {
+                label: 'Win Rate %',
+                data: sessRows.map((s) => s.winRate),
+                backgroundColor: colors.accent,
+                borderRadius: 5
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { labels: { color: colors.text } },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) => {
+                    const row = sessRows[ctx.dataIndex];
+                    if (!row) return '';
+                    return [
+                      `Setup Count: ${row.setupCount}`,
+                      `Win Rate: ${row.winRate}% (${row.wins}W / ${row.losses}L)`,
+                      `Net R: ${row.netR}R`,
+                      `Net P/L: ${row.netPnl}`
+                    ];
+                  }
+                }
+              }
+            },
+            scales: {
+              x: { ticks: { color: colors.text }, grid: { display: false } },
+              y: {
+                min: 0,
+                max: 100,
+                ticks: { color: colors.text, callback: (v) => `${v}%` },
+                grid: { color: colors.grid }
+              }
+            }
+          }
+        });
+      }
     }
 
     function renderRuleTableHtml(data) {
@@ -576,16 +622,13 @@ window.TraderZ = window.TraderZ || {};
         `;
       }
 
-      // All Ratios comparison table
       return `
         <div style="overflow-x:auto; margin-top:14px;">
           <table class="data-table">
             <thead>
               <tr>
                 <th>Rule</th>
-                ${ruleTargets
-                  .map((t) => `<th>${escapeHtml(t.label)} Yes / No</th>`)
-                  .join('')}
+                ${ruleTargets.map((t) => `<th>${escapeHtml(t.label)} Yes / No</th>`).join('')}
               </tr>
             </thead>
             <tbody>
@@ -685,7 +728,6 @@ window.TraderZ = window.TraderZ || {};
           .join('');
       }
 
-      // All Ratios summary inside each of the 7 weekday cells
       return weekdayTargets[0].weekdayBreakdown
         .map((baseDay, dIdx) => {
           if (!baseDay.hasTrades) {
@@ -740,6 +782,13 @@ window.TraderZ = window.TraderZ || {};
       const showChartVisibility =
         filterState.phase === 'backtest' || filterState.phase === 'all';
       const k = data.kpis;
+      const cs = data.currencyAndSession || {
+        netPnlCurrency: 0,
+        netRRealized: 0,
+        expectancyR: 0,
+        expectancyCurrency: 0,
+        sessionBreakdown: []
+      };
       const cmpEntry =
         data.rrComparison.find((c) => c.strategyRrId === Number(filterState.comparisonRrId)) ||
         data.rrComparison[0];
@@ -885,20 +934,32 @@ window.TraderZ = window.TraderZ || {};
             <div class="stat-sub">Target ${escapeHtml(data.selectedTarget ? data.selectedTarget.label : '-')}</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Expectancy</div>
-            <div class="stat-value">${k.expectancy}R</div>
-            <div class="stat-sub">Per completed trade</div>
+            <div class="stat-label">Expectancy (R)</div>
+            <div class="stat-value">${cs.expectancyR}R</div>
+            <div class="stat-sub">Target Exp: ${k.expectancy}R</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Max Drawdown</div>
+            <div class="stat-label">Net P/L (Currency)</div>
+            <div class="stat-value ${cs.netPnlCurrency >= 0 ? 'text-success' : 'text-danger'}">${cs.netPnlCurrency}</div>
+            <div class="stat-sub">Exp: ${cs.expectancyCurrency} / trade</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Max DD / Streak</div>
             <div class="stat-value text-danger">${k.maxDrawdown}R</div>
-            <div class="stat-sub">Peak-to-trough</div>
+            <div class="stat-sub">Max losing streak: ${k.maxLosingStreak}</div>
           </div>
-          <div class="stat-card">
-            <div class="stat-label">Max Losing Streak</div>
-            <div class="stat-value">${k.maxLosingStreak}</div>
-            <div class="stat-sub">Consecutive losses</div>
+        </div>
+
+        <div class="analytics-card">
+          <div class="analytics-card-header">
+            <h3 class="analytics-card-title">Win Rate (%) per Session</h3>
+            <span class="text-muted" style="font-size:12px;">Hover bars for Setup Count, Win Rate %, Net R, and Net P/L</span>
           </div>
+          ${
+            cs.sessionBreakdown.length === 0
+              ? '<div class="muted-empty-box">No trades available for session breakdown</div>'
+              : '<div class="chart-box-sm"><canvas id="sessionPerfCanvas"></canvas></div>'
+          }
         </div>
 
         <div class="analytics-card">

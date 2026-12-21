@@ -102,6 +102,8 @@ function getStrategyAnalytics(userId, payload = {}) {
   const phaseBreakdown =
     phase === 'all' ? calc.computePhaseBreakdown(filteredTrades, selectedTarget) : null;
 
+  const currencyAndSession = calc.computeCurrencyAndSessionStats(filteredTrades, selectedTarget);
+
   const perTargetBreakdowns = availableTargets.map((target) => ({
     strategyRrId: target.id,
     label: target.label || `1:${target.rewardMultiplier}`,
@@ -138,7 +140,8 @@ function getStrategyAnalytics(userId, payload = {}) {
     perTargetBreakdowns,
     instrumentPerformance,
     timeframePerformance,
-    phaseBreakdown
+    phaseBreakdown,
+    currencyAndSession
   };
 }
 
